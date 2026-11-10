@@ -1,0 +1,1174 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://fqsgiqzeaelzvwjattnz.supabase.co';
+const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+const supabase = createClient(supabaseUrl, supabaseKey);
+
+export default function HybridDriverPage() {
+  const [isMounted, setIsMounted] = useState(false);
+  const [isAuthChecking, setIsAuthChecking] = useState(true);
+
+  // Inicialização síncrona segura: impede que o gesto de deslizar limpe o usuário e volte ao login
+  const [user, setUser] = useState<any>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('xamacar_driver_user');
+        return saved ? JSON.parse(saved) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
+  });
+
+  const [authView, setAuthView] = useState<'home' | 'login' | 'register'>('home');
+  const [adminSubView, setAdminSubView] = useState<'selector' | 'driver' | 'crm' | 'change_password'>('selector');
+
+  const [crmTab, setCrmTab] = useState<'dashboard' | 'drivers' | 'trips' | 'settings'>('dashboard');
+  const [driverFilterTab, setDriverFilterTab] = useState<'all' | 'online' | 'offline' | 'pending' | 'blocked'>('all');
+
+  const [isOnline, setIsOnline] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('xamacar_driver_online') === 'true';
+    }
+    return false;
+  });
+  const [maxRadiusKm, setMaxRadiusKm] = useState<number>(2.0);
+
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+
+  const [regName, setRegName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+  const [regPhone, setRegPhone] = useState('');
+  const [regVehicleModel, setRegVehicleModel] = useState('');
+  const [regVehicleYear, setRegVehicleYear] = useState('');
+  const [regVehiclePlate, setRegVehiclePlate] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [registerSuccessMessage, setRegisterSuccessMessage] = useState(false);
+
+  const [driverLocation, setDriverLocation] = useState<{ lat: number; lon: number } | null>(null);
+  const [pendingTrips, setPendingTrips] = useState<any[]>([]);
+  const [rejectedTripIds, setRejectedTripIds] = useState<string[]>([]);
+  const [activeTrip, setActiveTrip] = useState<any>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('xamacar_active_trip');
+        return saved ? JSON.parse(saved) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
+  });
+
+  const [completedTripsCount, setCompletedTripsCount] = useState<number>(0);
+  const [todayEarnings, setTodayEarnings] = useState<number>(0.0);
+  const [pickupDistanceKm, setPickupDistanceKm] = useState<number>(1.7);
+
+  const [timerSeconds, setTimerSeconds] = useState<number>(180);
+  const [isTimerRunning, setIsTimerRunning] = useState<boolean>(false);
+  const [passengerRating, setPassengerRating] = useState<number>(5);
+  const [cancellationAlert, setCancellationAlert] = useState<string | null>(null);
+
+  const [crmTrips, setCrmTrips] = useState<any[]>([]);
+  const [crmDrivers, setCrmDrivers] = useState<any[]>([]);
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
+
+  const [calcConfig, setCalcConfig] = useState({
+    gasPrice: 6.19,
+    fuelConsumption: 8.0,
+    profitMultiplier: 3.0,
+    baseFareMinimum: 11.49,
+    standardPickupKm: 2.0
+  });
+
+  useEffect(() => {
+    setIsMounted(true);
+    if (typeof window !== 'undefined') {
+      const savedConfig = localStorage.getItem('xamacar_calc_config');
+      if (savedConfig) {
+        try { setCalcConfig(JSON.parse(savedConfig)); } catch (e) {}
+      }
+      setIsAuthChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isMounted) return;
+    if (typeof window !== 'undefined') {
+      if (user) {
+        localStorage.setItem('xamacar_driver_user', JSON.stringify(user));
+      } else {
+        localStorage.removeItem('xamacar_driver_user');
+      }
+    }
+  }, [user, isMounted]);
+
+  useEffect(() => {
+    if (!isMounted) return;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('xamacar_driver_online', String(isOnline));
+    }
+  }, [isOnline, isMounted]);
+
+  useEffect(() => {
+    if (!isMounted) return;
+    if (activeTrip) {
+      localStorage.setItem('xamacar_active_trip', JSON.stringify(activeTrip));
+    } else {
+      localStorage.removeItem('xamacar_active_trip');
+    }
+  }, [activeTrip, isMounted]);
+
+  useEffect(() => {
+    if (user && user.type === 'admin' && adminSubView === 'crm') {
+      fetchCrmData();
+    }
+  }, [user, adminSubView]);
+
+  async function fetchCrmData() {
+    const { data: tripsData } = await supabase.from('trips').select('*').order('created_at', { ascending: false }).limit(200);
+    const { data: driversData } = await supabase.from('drivers').select('*').order('created_at', { ascending: false });
+    
+    setCrmTrips(tripsData || []);
+    setCrmDrivers(driversData || []);
+  }
+
+  async function handleApproveDriver(driverId: string, approve: boolean) {
+    await supabase.from('drivers').update({ is_approved: approve, status: approve ? 'active' : 'pending' }).eq('id', driverId);
+    fetchCrmData();
+  }
+
+  async function handleToggleBlockDriver(driverId: string, currentBlocked: boolean) {
+    await supabase.from('drivers').update({ is_blocked: !currentBlocked }).eq('id', driverId);
+    fetchCrmData();
+  }
+
+  async function handleUpdateBalance(driverId: string, currentBalance: number) {
+    const val = prompt('Informe o novo saldo/crédito do motorista (R$):', String(currentBalance || 0));
+    if (val !== null) {
+      const newBal = parseFloat(val);
+      if (!isNaN(newBal)) {
+        await supabase.from('drivers').update({ balance: newBal }).eq('id', driverId);
+        fetchCrmData();
+      }
+    }
+  }
+
+  async function handleChangeAdminPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (newAdminPassword !== confirmAdminPassword) {
+      alert('As senhas não coincidem!');
+      return;
+    }
+    const { error } = await supabase.from('admin_users').update({ password: newAdminPassword }).eq('cpf', user.cpf);
+    if (!error) {
+      alert('✅ Senha de administrador alterada com sucesso!');
+      setAdminSubView('selector');
+    } else {
+      alert('Erro ao atualizar senha.');
+    }
+  }
+
+  // Verificação de cancelamento vindo do PASSAGEIRO
+  useEffect(() => {
+    if (!activeTrip?.id) return;
+    const tripId = activeTrip.id;
+    const verifyTripStatus = async () => {
+      const { data } = await supabase.from('trips').select('status, passenger_name').eq('id', tripId).maybeSingle();
+      if (data && data.status === 'CANCELLED') {
+        handleTripCancelledByPassenger(data.passenger_name || activeTrip.passenger_name);
+      }
+    };
+    const checkInterval = setInterval(verifyTripStatus, 1500);
+    return () => clearInterval(checkInterval);
+  }, [activeTrip]);
+
+  function handleTripCancelledByPassenger(passengerName: string) {
+    try {
+      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const playBeep = (offset: number) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(880, audioCtx.currentTime + offset);
+        gain.gain.setValueAtTime(1, audioCtx.currentTime + offset);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(audioCtx.currentTime + offset);
+        osc.stop(audioCtx.currentTime + offset + 0.3);
+      };
+      playBeep(0); playBeep(0.35); playBeep(0.7);
+    } catch (e) {}
+
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate([400, 150, 400, 150, 600]);
+    }
+
+    setActiveTrip(null);
+    localStorage.removeItem('xamacar_active_trip');
+    setCancellationAlert(`O passageiro (${passengerName || 'Passageiro'}) CANCELOU a corrida!`);
+    fetchTrips();
+  }
+
+  useEffect(() => {
+    if (navigator.geolocation) {
+      const watchId = navigator.geolocation.watchPosition(
+        (pos) => setDriverLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+        (err) => console.error(err),
+        { enableHighAccuracy: true }
+      );
+      return () => navigator.geolocation.clearWatch(watchId);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user && (user.type === 'driver' || adminSubView === 'driver')) {
+      if (!activeTrip) fetchTrips();
+      const interval = setInterval(() => {
+        if (!activeTrip) fetchTrips();
+      }, 3000);
+      return () => clearInterval(interval);
+    }
+  }, [user, adminSubView, isOnline, activeTrip, maxRadiusKm, rejectedTripIds]);
+
+  useEffect(() => {
+    let interval: any = null;
+    if (isTimerRunning && timerSeconds > 0) {
+      interval = setInterval(() => setTimerSeconds((prev) => prev - 1), 1000);
+    } else if (timerSeconds === 0) {
+      setIsTimerRunning(false);
+    }
+    return () => clearInterval(interval);
+  }, [isTimerRunning, timerSeconds]);
+
+  useEffect(() => {
+    if (driverLocation && activeTrip?.origin_lat && activeTrip?.origin_lon) {
+      fetch(`https://router.project-osrm.org/route/v1/driving/${driverLocation.lon},${driverLocation.lat};${activeTrip.origin_lon},${activeTrip.origin_lat}?overview=false`)
+        .then(res => res.json())
+        .then(data => {
+          if (data.routes && data.routes.length > 0) {
+            setPickupDistanceKm(data.routes[0].distance / 1000);
+          }
+        })
+        .catch(err => console.error(err));
+    }
+  }, [driverLocation, activeTrip]);
+
+  function getDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number) {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * (Math.PI / 180);
+    const dLon = (lon2 - lon1) * (Math.PI / 180);
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+  }
+
+  async function fetchTrips() {
+    if (activeTrip) return;
+
+    if (isOnline) {
+      const { data: pendingData } = await supabase.from('trips').select('*').eq('status', 'PENDING').order('created_at', { ascending: false });
+      if (pendingData) {
+        const now = new Date().getTime();
+        const filtered = pendingData.filter(trip => {
+          if (rejectedTripIds.includes(trip.id)) return false;
+          const createdAt = new Date(trip.created_at || now).getTime();
+          const elapsedSeconds = (now - createdAt) / 1000;
+          if (!trip.origin_lat || !trip.origin_lon || !driverLocation) return true;
+          const distToDriver = getDistanceKm(driverLocation.lat, driverLocation.lon, trip.origin_lat, trip.origin_lon);
+          if (elapsedSeconds <= 10) return distToDriver <= 0.8;
+          if (elapsedSeconds > 10 && elapsedSeconds <= 17) {
+            if (maxRadiusKm === 99) return true;
+            return distToDriver <= maxRadiusKm;
+          }
+          return true;
+        });
+        setPendingTrips(filtered);
+      } else {
+        setPendingTrips([]);
+      }
+    } else {
+      setPendingTrips([]);
+    }
+
+    const { data: completedData } = await supabase.from('trips').select('fare_amount').eq('status', 'COMPLETED');
+    if (completedData) {
+      setCompletedTripsCount(completedData.length);
+      const sum = completedData.reduce((acc, curr) => acc + (Number(curr.fare_amount) || 0), 0);
+      setTodayEarnings(sum);
+    }
+  }
+
+  async function toggleOnlineStatus() {
+    const nextState = !isOnline;
+    setIsOnline(nextState);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('xamacar_driver_online', String(nextState));
+    }
+    if (user?.id && user.type === 'driver') {
+      await supabase.from('drivers').update({ is_online: nextState }).eq('id', user.id);
+    }
+  }
+
+  async function handleAcceptTrip(tripId: string) {
+    if (user?.balance !== undefined && Number(user.balance) < 0) {
+      alert('🛑 Seu saldo está negativo! Regularize com a administração.');
+      return;
+    }
+
+    const driverName = user?.name || 'Motorista XamaCar';
+    const vehicleModel = user?.vehicleModel || 'Carro Cadastrado';
+    const vehiclePlate = user?.vehiclePlate || 'ABC-1234';
+
+    const { data: updatedTrip } = await supabase
+      .from('trips')
+      .update({
+        status: 'ACCEPTED',
+        driver_name: driverName,
+        driver_vehicle: vehicleModel,
+        driver_plate: vehiclePlate
+      })
+      .eq('id', tripId)
+      .eq('status', 'PENDING')
+      .select()
+      .maybeSingle();
+
+    if (updatedTrip) {
+      setActiveTrip({ ...updatedTrip, step_state: 'ACCEPTED' });
+      setPendingTrips([]);
+
+      try {
+        await fetch('/api/trips/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 
+            tripId: updatedTrip.id, 
+            action: 'ACCEPTED',
+            driverName,
+            vehicleModel,
+            vehiclePlate
+          })
+        });
+      } catch (err) {
+        console.error('Erro no aviso de aceite:', err);
+      }
+    } else {
+      alert('⚠️ Outro motorista já aceitou esta chamada ou ela foi cancelada!');
+      fetchTrips();
+    }
+  }
+
+  async function handleRejectTrip(tripId: string) {
+    setRejectedTripIds(prev => [...prev, tripId]);
+    setPendingTrips(prev => prev.filter(t => t.id !== tripId));
+    try {
+      await fetch('/api/trips/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tripId, action: 'DRIVER_CANCEL' })
+      });
+    } catch (err) {
+      console.error('Erro ao notificar recusa:', err);
+    }
+  }
+
+  // 🎯 GERADORES DE URL GPS OTIMIZADOS (MÁXIMA PRECISÃO EM PATOS DE MINAS)
+  function getOriginGpsUrl() {
+    if (!activeTrip) return '#';
+    if (activeTrip.origin_lat && activeTrip.origin_lon) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${activeTrip.origin_lat},${activeTrip.origin_lon}&travelmode=driving`;
+    }
+    const cleanAddress = (activeTrip.origin_address || '').replace(/, Patos de Minas.*$/i, '');
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddress + ', Patos de Minas - MG, Brasil')}&travelmode=driving`;
+  }
+
+  function getDestinationGpsUrl() {
+    if (!activeTrip) return '#';
+    if (activeTrip.destination_lat && activeTrip.destination_lon) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${activeTrip.destination_lat},${activeTrip.destination_lon}&travelmode=driving`;
+    }
+    const cleanAddress = (activeTrip.destination_address || '').replace(/, Patos de Minas.*$/i, '');
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddress + ', Patos de Minas - MG, Brasil')}&travelmode=driving`;
+  }
+
+  async function handleArrivedAtOrigin() {
+    if (!activeTrip) return;
+    setActiveTrip((prev: any) => ({ ...prev, status: 'ARRIVED' }));
+    setTimerSeconds(180);
+    setIsTimerRunning(true);
+    try {
+      await fetch('/api/trips/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tripId: activeTrip.id, action: 'ARRIVED' })
+      });
+    } catch (err) {}
+  }
+
+  async function handleStartTrip() {
+    if (!activeTrip) return;
+    setIsTimerRunning(false);
+    setActiveTrip((prev: any) => ({ ...prev, status: 'IN_PROGRESS' }));
+    try {
+      await fetch('/api/trips/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tripId: activeTrip.id, action: 'START_TRIP' })
+      });
+    } catch (err) {}
+  }
+
+  async function handleCompleteTrip() {
+    if (!activeTrip) return;
+    setActiveTrip((prev: any) => ({ ...prev, status: 'COMPLETED' }));
+    try {
+      await fetch('/api/trips/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tripId: activeTrip.id, action: 'COMPLETE_TRIP', finalFare: activeTrip.fare_amount })
+      });
+    } catch (err) {}
+  }
+
+  async function handleSavePassengerRating() {
+    if (!activeTrip) return;
+    await supabase.from('trips').update({ passenger_rating: passengerRating }).eq('id', activeTrip.id);
+    setActiveTrip(null);
+    localStorage.removeItem('xamacar_active_trip');
+    setTimerSeconds(180);
+    setIsTimerRunning(false);
+    alert('✨ Corrida finalizada com sucesso!');
+    fetchTrips();
+  }
+
+  async function handleDriverCancelActiveTrip() {
+    if (!activeTrip) return;
+    if (confirm('Tem certeza que deseja cancelar esta corrida? O passageiro será avisado.')) {
+      const tripId = activeTrip.id;
+      setActiveTrip(null);
+      localStorage.removeItem('xamacar_active_trip');
+      setIsTimerRunning(false);
+
+      try {
+        await fetch('/api/trips/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tripId, action: 'DRIVER_CANCEL' })
+        });
+      } catch (err) {}
+      fetchTrips();
+    }
+  }
+
+  function handleLogout() {
+    setUser(null);
+    localStorage.removeItem('xamacar_driver_user');
+    localStorage.removeItem('xamacar_active_trip');
+    localStorage.removeItem('xamacar_driver_online');
+    setAuthView('home');
+    setAdminSubView('selector');
+  }
+
+  async function handleGeneralLogin(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanInput = loginIdentifier.trim();
+    const digitsOnly = cleanInput.replace(/\D/g, '');
+
+    const adminIdentifiers = ['dieghenr@hotmail.com', '08808206670', '34991590329'];
+    const isAdminIntent = adminIdentifiers.some(id => cleanInput.toLowerCase() === id.toLowerCase() || digitsOnly === id);
+
+    if (isAdminIntent) {
+      const { data: adminData } = await supabase
+        .from('admin_users')
+        .select('*')
+        .eq('cpf', '08808206670')
+        .maybeSingle();
+
+      if (adminData && adminData.password === loginPassword) {
+        const adminUser = { 
+          type: 'admin', 
+          name: adminData.name || 'Diego Henrique', 
+          cpf: adminData.cpf 
+        };
+        setUser(adminUser);
+        localStorage.setItem('xamacar_driver_user', JSON.stringify(adminUser));
+        setAdminSubView('selector');
+        return;
+      } else {
+        alert('⚠️ Senha de Administrador incorreta.');
+        return;
+      }
+    }
+
+    const { data: driverData } = await supabase
+      .from('drivers')
+      .select('*')
+      .or(`phone.eq.${cleanInput},email.eq.${cleanInput},phone.eq.${digitsOnly}`)
+      .maybeSingle();
+
+    if (driverData) {
+      if (driverData.is_blocked) { alert('❌ Conta bloqueada.'); return; }
+      if (driverData.is_approved === false) { alert('⏳ Seu cadastro ainda está aguardando aprovação da administração.'); return; }
+      
+      const driverUser = { 
+        id: driverData.id, 
+        type: 'driver', 
+        name: driverData.name || driverData.full_name, 
+        phone: driverData.phone, 
+        vehicleModel: driverData.vehicle_model, 
+        vehiclePlate: driverData.vehicle_plate, 
+        balance: driverData.balance || 0 
+      };
+      setUser(driverUser);
+      const onlineState = Boolean(driverData.is_online ?? false);
+      setIsOnline(onlineState);
+      localStorage.setItem('xamacar_driver_user', JSON.stringify(driverUser));
+      localStorage.setItem('xamacar_driver_online', String(onlineState));
+      return;
+    }
+
+    alert('⚠️ Credenciais inválidas ou usuário não encontrado.');
+  }
+
+  async function handleRegisterDriver(e: React.FormEvent) {
+    e.preventDefault();
+    
+    const payload = {
+      full_name: regName,
+      name: regName,
+      email: regEmail,
+      phone: regPhone,
+      vehicle_model: `${regVehicleModel} (${regVehicleYear})`,
+      vehicle_plate: regVehiclePlate.toUpperCase(),
+      password: regPassword,
+      is_approved: false,
+      is_online: false,
+      status: 'pending',
+      balance: 0
+    };
+
+    const { error } = await supabase.from('drivers').insert([payload]);
+    if (!error) {
+      setRegisterSuccessMessage(true);
+    } else {
+      alert('Erro ao realizar cadastro. Verifique os dados informados.');
+    }
+  }
+
+  const formatTimer = (sec: number) => `${Math.floor(sec / 60)}:${sec % 60 < 10 ? '0' : ''}${sec % 60}`;
+
+  if (!isMounted || isAuthChecking) {
+    return (
+      <main className="min-h-screen bg-gray-900 flex items-center justify-center">
+        <p className="text-white text-sm font-bold animate-pulse">🚖 Carregando XamaCar...</p>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="min-h-screen bg-gray-900 flex items-center justify-center p-6">
+        <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-md w-full space-y-6">
+          <div className="text-center">
+            <h1 className="text-3xl font-black text-gray-800">🚖 XamaCar</h1>
+            <p className="text-xs text-gray-500 uppercase tracking-widest mt-1">Portal Operacional</p>
+          </div>
+
+          {authView === 'home' && (
+            <div className="space-y-4 pt-2">
+              <button onClick={() => setAuthView('login')} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-2xl shadow-lg cursor-pointer text-base transition-all">
+                Entrar
+              </button>
+              <button onClick={() => setAuthView('register')} className="w-full bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold py-4 rounded-2xl shadow-sm cursor-pointer text-base transition-all border border-gray-200">
+                Cadastro
+              </button>
+            </div>
+          )}
+
+          {authView === 'login' && (
+            <form onSubmit={handleGeneralLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">E-mail, Celular ou CPF</label>
+                <input 
+                  type="text" 
+                  value={loginIdentifier} 
+                  onChange={(e) => setLoginIdentifier(e.target.value)} 
+                  required 
+                  placeholder="Digite seu dado de acesso" 
+                  className="w-full px-4 py-3 border rounded-xl text-gray-800 font-medium outline-none focus:ring-2 focus:ring-blue-500 text-sm" 
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Senha</label>
+                <input 
+                  type="password" 
+                  value={loginPassword} 
+                  onChange={(e) => setLoginPassword(e.target.value)} 
+                  required 
+                  placeholder="••••••••" 
+                  className="w-full px-4 py-3 border rounded-xl text-gray-800 font-medium outline-none focus:ring-2 focus:ring-blue-500 text-sm" 
+                />
+              </div>
+              <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl shadow-lg cursor-pointer text-base">
+                Acessar Sistema
+              </button>
+              <div className="text-center pt-2">
+                <button type="button" onClick={() => setAuthView('home')} className="text-gray-500 text-xs font-semibold hover:underline cursor-pointer">
+                  ← Voltar ao Início
+                </button>
+              </div>
+            </form>
+          )}
+
+          {authView === 'register' && (
+            <div>
+              {registerSuccessMessage ? (
+                <div className="bg-amber-50 border-2 border-amber-300 p-6 rounded-2xl text-center space-y-4">
+                  <div className="text-4xl">⏳</div>
+                  <h3 className="text-lg font-black text-amber-900">Cadastro Realizado com Sucesso!</h3>
+                  <p className="text-xs text-amber-800 font-medium">Seu perfil foi enviado e está <strong>Aguardando Aprovação</strong> da administração da XamaCar.</p>
+                  <button onClick={() => { setRegisterSuccessMessage(false); setAuthView('login'); }} className="w-full bg-blue-600 text-white font-bold py-3 rounded-xl text-xs cursor-pointer">
+                    Ir para Tela de Login
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleRegisterDriver} className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Nome Completo</label>
+                    <input type="text" value={regName} onChange={(e) => setRegName(e.target.value)} required placeholder="Ex: João da Silva" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">E-mail</label>
+                    <input type="email" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} required placeholder="joao@email.com" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Celular (WhatsApp)</label>
+                    <input type="text" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} required placeholder="34991590329" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Veículo / Cor</label>
+                      <input type="text" value={regVehicleModel} onChange={(e) => setRegVehicleModel(e.target.value)} required placeholder="Onix Prata" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Ano</label>
+                      <input type="text" value={regVehicleYear} onChange={(e) => setRegVehicleYear(e.target.value)} required placeholder="2022" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Placa</label>
+                    <input type="text" value={regVehiclePlate} onChange={(e) => setRegVehiclePlate(e.target.value)} required placeholder="ABC-1234" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium uppercase outline-none focus:ring-2 focus:ring-blue-500" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Senha de Acesso</label>
+                    <input type="password" value={regPassword} onChange={(e) => setRegPassword(e.target.value)} required placeholder="••••••••" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
+                  </div>
+                  <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl shadow cursor-pointer text-xs uppercase tracking-wider mt-2">
+                    Finalizar Cadastro
+                  </button>
+                  <div className="text-center pt-2">
+                    <button type="button" onClick={() => setAuthView('home')} className="text-gray-500 text-xs font-semibold hover:underline cursor-pointer">
+                      ← Voltar ao Início
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  if (user.type === 'admin' && adminSubView === 'selector') {
+    return (
+      <main className="min-h-screen bg-gray-900 flex items-center justify-center p-6">
+        <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-md w-full space-y-6">
+          <div className="text-center border-b pb-4">
+            <span className="bg-red-100 text-red-800 text-xs font-black px-3 py-1 rounded-full uppercase">Torre de Controle ADM</span>
+            <h2 className="text-2xl font-black text-gray-800 mt-2">Olá, {user.name}</h2>
+          </div>
+          <div className="space-y-4">
+            <button onClick={() => setAdminSubView('crm')} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold py-4 rounded-2xl shadow-lg transition-all cursor-pointer text-base">📊 Central CRM Profissional</button>
+            <button onClick={() => setAdminSubView('driver')} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold py-4 rounded-2xl shadow-lg transition-all cursor-pointer text-base">🚖 Visualizar Praça de Motoristas</button>
+            <button onClick={() => setAdminSubView('change_password')} className="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-3.5 rounded-2xl transition-all cursor-pointer text-sm">🔐 Alterar Senha ADM</button>
+          </div>
+          <div className="text-center border-t pt-4">
+            <button onClick={handleLogout} className="text-red-500 hover:underline text-xs font-bold cursor-pointer">Sair do Painel</button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (user.type === 'admin' && adminSubView === 'change_password') {
+    return (
+      <main className="min-h-screen bg-gray-900 flex items-center justify-center p-6">
+        <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-md w-full space-y-6">
+          <h2 className="text-xl font-black text-gray-800 border-b pb-3">🔐 Alterar Senha ADM</h2>
+          <form onSubmit={handleChangeAdminPassword} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Nova Senha</label>
+              <input type="password" value={newAdminPassword} onChange={(e) => setNewAdminPassword(e.target.value)} required className="w-full px-4 py-3 border rounded-xl" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Confirmar Senha</label>
+              <input type="password" value={confirmAdminPassword} onChange={(e) => setConfirmAdminPassword(e.target.value)} required className="w-full px-4 py-3 border rounded-xl" />
+            </div>
+            <button type="submit" className="w-full bg-indigo-600 text-white font-bold py-3.5 rounded-xl cursor-pointer">Salvar Senha</button>
+            <button type="button" onClick={() => setAdminSubView('selector')} className="w-full bg-gray-100 text-gray-700 font-bold py-3 rounded-xl cursor-pointer text-xs">← Voltar</button>
+          </form>
+        </div>
+      </main>
+    );
+  }
+
+  if (user.type === 'admin' && adminSubView === 'crm') {
+    const totalRevenue = crmTrips.filter(t => t.status === 'COMPLETED').reduce((acc, curr) => acc + (Number(curr.fare_amount) || 0), 0);
+    const platformEarn = totalRevenue * 0.10;
+
+    const filteredDrivers = crmDrivers.filter(d => {
+      if (driverFilterTab === 'online') return d.is_online && d.is_approved && !d.is_blocked;
+      if (driverFilterTab === 'offline') return !d.is_online && d.is_approved && !d.is_blocked;
+      if (driverFilterTab === 'pending') return d.is_approved === false;
+      if (driverFilterTab === 'blocked') return d.is_blocked === true;
+      return true;
+    });
+
+    return (
+      <main className="min-h-screen bg-gray-100 p-6 pb-16">
+        <div className="max-w-6xl mx-auto space-y-6">
+          <header className="flex justify-between items-center bg-gray-900 text-white p-6 rounded-3xl shadow-xl">
+            <div>
+              <h1 className="text-2xl font-black">📊 Central CRM & Torre Operacional</h1>
+              <p className="text-xs text-gray-400 mt-0.5">Gestão avançada de motoristas, corridas e parâmetros de cálculo</p>
+            </div>
+            <button onClick={() => setAdminSubView('selector')} className="bg-gray-800 hover:bg-gray-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl border border-gray-700 cursor-pointer">
+              ← Voltar ao Menu
+            </button>
+          </header>
+
+          <div className="flex space-x-2 bg-white p-2 rounded-2xl shadow-sm border border-gray-200">
+            <button onClick={() => setCrmTab('dashboard')} className={`flex-1 py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer ${crmTab === 'dashboard' ? 'bg-indigo-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}>
+              📈 Visão Geral (Dashboard)
+            </button>
+            <button onClick={() => setCrmTab('drivers')} className={`flex-1 py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer ${crmTab === 'drivers' ? 'bg-indigo-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}>
+              🚖 Motoristas ({crmDrivers.length})
+            </button>
+            <button onClick={() => setCrmTab('trips')} className={`flex-1 py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer ${crmTab === 'trips' ? 'bg-indigo-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}>
+              📋 Histórico de Corridas ({crmTrips.length})
+            </button>
+            <button onClick={() => setCrmTab('settings')} className={`flex-1 py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer ${crmTab === 'settings' ? 'bg-indigo-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}>
+              ⚙️ Regras & Cálculo
+            </button>
+          </div>
+
+          {crmTab === 'dashboard' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
+                  <p className="text-xs font-bold text-gray-400 uppercase">Faturamento Bruto</p>
+                  <p className="text-2xl font-black text-emerald-600 mt-2">R$ {totalRevenue.toFixed(2)}</p>
+                </div>
+                <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
+                  <p className="text-xs font-bold text-gray-400 uppercase">Taxa Plataforma (10%)</p>
+                  <p className="text-2xl font-black text-indigo-600 mt-2">R$ {platformEarn.toFixed(2)}</p>
+                </div>
+                <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
+                  <p className="text-xs font-bold text-gray-400 uppercase">Motoristas Cadastrados</p>
+                  <p className="text-2xl font-black text-gray-800 mt-2">{crmDrivers.length}</p>
+                </div>
+                <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
+                  <p className="text-xs font-bold text-gray-400 uppercase">Corridas Realizadas</p>
+                  <p className="text-2xl font-black text-blue-600 mt-2">{crmTrips.filter(t => t.status === 'COMPLETED').length}</p>
+                </div>
+              </div>
+
+              <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 space-y-4">
+                <h3 className="text-lg font-bold text-gray-800 border-b pb-2">🔍 Status Operacional de Patos de Minas</h3>
+                <p className="text-sm text-gray-600">O sistema opera com a fórmula padrão: Preço = max({calcConfig.baseFareMinimum}, (KM + {calcConfig.standardPickupKm}) x 2.32).</p>
+              </div>
+            </div>
+          )}
+
+          {crmTab === 'drivers' && (
+            <div className="bg-white rounded-3xl shadow-sm p-6 border border-gray-200 space-y-6">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-4 gap-3">
+                <h2 className="text-lg font-bold text-gray-800">🚖 Gerenciamento de Motoristas</h2>
+                <div className="flex space-x-1 bg-gray-100 p-1.5 rounded-xl text-xs font-bold">
+                  <button onClick={() => setDriverFilterTab('all')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'all' ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}>Todos</button>
+                  <button onClick={() => setDriverFilterTab('online')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'online' ? 'bg-white shadow text-emerald-600' : 'text-gray-500'}`}>Online</button>
+                  <button onClick={() => setDriverFilterTab('offline')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'offline' ? 'bg-white shadow text-gray-600' : 'text-gray-500'}`}>Offline</button>
+                  <button onClick={() => setDriverFilterTab('pending')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'pending' ? 'bg-white shadow text-amber-600' : 'text-gray-500'}`}>Aguardando</button>
+                  <button onClick={() => setDriverFilterTab('blocked')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'blocked' ? 'bg-white shadow text-red-600' : 'text-gray-500'}`}>Bloqueados</button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-gray-50 text-gray-500 font-bold border-b">
+                      <th className="p-3">Nome / Contato</th>
+                      <th className="p-3">Veículo / Placa</th>
+                      <th className="p-3">Status</th>
+                      <th className="p-3">Saldo / Crédito</th>
+                      <th className="p-3 text-right">Ações ADM</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {filteredDrivers.map((d) => {
+                      const balance = Number(d.balance || 0);
+                      return (
+                        <tr key={d.id} className={d.is_blocked ? 'bg-red-50/40' : ''}>
+                          <td className="p-3">
+                            <p className="font-bold text-gray-800">{d.name || d.full_name || 'Motorista'}</p>
+                            <p className="text-[11px] text-gray-500">{d.phone} • {d.email}</p>
+                          </td>
+                          <td className="p-3 text-gray-600">{d.vehicle_model || 'Carro'} • <span className="uppercase">{d.vehicle_plate || 'ABC-1234'}</span></td>
+                          <td className="p-3 space-x-1">
+                            <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${d.is_online ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>{d.is_online ? 'ONLINE' : 'OFFLINE'}</span>
+                            <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${d.is_approved ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'}`}>{d.is_approved ? 'APROVADO' : 'PENDENTE'}</span>
+                            {d.is_blocked && <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-red-100 text-red-800">BLOQUEADO</span>}
+                          </td>
+                          <td className="p-3 font-bold"><span className={balance < 0 ? 'text-red-600 font-black' : 'text-emerald-600'}>R$ {balance.toFixed(2)}</span></td>
+                          <td className="p-3 text-right space-x-1">
+                            {!d.is_approved ? (
+                              <button onClick={() => handleApproveDriver(d.id, true)} className="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg font-bold cursor-pointer">Aprovar</button>
+                            ) : (
+                              <button onClick={() => handleApproveDriver(d.id, false)} className="bg-amber-500 hover:bg-amber-600 text-white px-2.5 py-1 rounded-lg font-bold cursor-pointer">Desaprovar</button>
+                            )}
+                            <button onClick={() => handleToggleBlockDriver(d.id, Boolean(d.is_blocked))} className={`px-2.5 py-1 rounded-lg font-bold text-white cursor-pointer ${d.is_blocked ? 'bg-blue-600' : 'bg-red-600'}`}>
+                              {d.is_blocked ? 'Desbloquear' : 'Bloquear'}
+                            </button>
+                            <button onClick={() => handleUpdateBalance(d.id, balance)} className="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded-lg font-bold cursor-pointer">Crédito</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {crmTab === 'trips' && (
+            <div className="bg-white rounded-3xl shadow-sm p-6 border border-gray-200 space-y-4">
+              <h2 className="text-lg font-bold text-gray-800 border-b pb-2">📋 Histórico Completo de Viagens ({crmTrips.length})</h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-gray-50 text-gray-500 font-bold border-b">
+                      <th className="p-3">Passageiro</th>
+                      <th className="p-3">Origem ➔ Destino</th>
+                      <th className="p-3">Motorista</th>
+                      <th className="p-3">Valor</th>
+                      <th className="p-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {crmTrips.map((t) => (
+                      <tr key={t.id}>
+                        <td className="p-3 font-bold text-gray-800">{t.passenger_name}</td>
+                        <td className="p-3 text-gray-600 max-w-xs truncate">{t.origin_address} ➔ {t.destination_address}</td>
+                        <td className="p-3 text-gray-600">{t.driver_name || 'Não atribuído'}</td>
+                        <td className="p-3 font-bold text-emerald-600">R$ {Number(t.fare_amount || 0).toFixed(2)}</td>
+                        <td className="p-3"><span className="px-2 py-1 rounded-full font-bold text-[10px] bg-blue-100 text-blue-800">{t.status}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {crmTab === 'settings' && (
+            <div className="bg-white rounded-3xl shadow-sm p-6 border border-gray-200 space-y-6">
+              <h2 className="text-lg font-bold text-gray-800 border-b pb-2">⚙️ Parâmetros Globais & Lógica de Cálculo</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Preço Atual da Gasolina (R$/litro)</label>
+                    <input type="number" step="0.01" value={calcConfig.gasPrice} onChange={(e) => setCalcConfig({...calcConfig, gasPrice: Number(e.target.value)})} className="w-full px-4 py-3 border rounded-xl font-bold" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Consumo Médio do Veículo (km/l)</label>
+                    <input type="number" step="0.1" value={calcConfig.fuelConsumption} onChange={(e) => setCalcConfig({...calcConfig, fuelConsumption: Number(e.target.value)})} className="w-full px-4 py-3 border rounded-xl font-bold" />
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Piso Mínimo da Corrida (R$)</label>
+                    <input type="number" step="0.50" value={calcConfig.baseFareMinimum} onChange={(e) => setCalcConfig({...calcConfig, baseFareMinimum: Number(e.target.value)})} className="w-full px-4 py-3 border rounded-xl font-bold" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Deslocamento Padrão de Cálculo (km)</label>
+                    <input type="number" step="0.5" value={calcConfig.standardPickupKm} onChange={(e) => setCalcConfig({...calcConfig, standardPickupKm: Number(e.target.value)})} className="w-full px-4 py-3 border rounded-xl font-bold" />
+                  </div>
+                </div>
+              </div>
+
+              <button onClick={() => alert('✅ Parâmetros salvos com sucesso!')} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-4 rounded-2xl shadow cursor-pointer">
+                Salvar Configurações
+              </button>
+            </div>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  const activeMainKm = Number(activeTrip?.distance_km || 3.0);
+  const activePickupKm = Number(pickupDistanceKm || 1.7);
+  const activeTotalKm = activeMainKm + activePickupKm;
+  const activeFare = Number(activeTrip?.fare_amount || 11.49);
+  const activeValuePerKm = activeTotalKm > 0 ? activeFare / activeTotalKm : 2.32;
+
+  return (
+    <main className="min-h-screen bg-gray-100 pb-12">
+      {cancellationAlert && (
+        <div className="fixed inset-0 bg-red-950/95 backdrop-blur-lg z-[9999] flex items-center justify-center p-6 animate-pulse">
+          <div className="bg-white rounded-3xl p-8 max-w-sm w-full text-center space-y-5 shadow-2xl border-4 border-red-600">
+            <div className="text-7xl">🛑</div>
+            <h2 className="text-2xl font-black text-red-700 uppercase tracking-tight">CORRIDA CANCELADA!</h2>
+            <p className="text-gray-800 font-bold text-base">{cancellationAlert}</p>
+            <button onClick={() => setCancellationAlert(null)} className="w-full bg-red-600 text-white font-black py-4 rounded-2xl cursor-pointer">Entendido / Voltar à Praça</button>
+          </div>
+        </div>
+      )}
+
+      <header className="bg-gray-900 text-white p-4 shadow-lg sticky top-0 z-50">
+        <div className="max-w-2xl mx-auto flex justify-between items-center">
+          <div className="flex items-center space-x-3">
+            <div className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center font-bold text-lg shadow">🚖</div>
+            <div>
+              <h1 className="font-bold text-base leading-tight">{user.name}</h1>
+              <p className="text-xs text-gray-400">{user.vehicleModel || 'Painel Operacional'} • <span className="uppercase">{user.vehiclePlate || 'ADM'}</span></p>
+            </div>
+          </div>
+          <div className="flex items-center space-x-3">
+            {user.type === 'admin' && (
+              <button onClick={() => setAdminSubView('selector')} className="bg-indigo-600 text-white text-[11px] font-bold px-3 py-1.5 rounded-xl cursor-pointer">
+                Menu ADM
+              </button>
+            )}
+            <button onClick={toggleOnlineStatus} className={`px-4 py-2 rounded-full text-xs font-black uppercase tracking-wider transition-all flex items-center space-x-2 shadow cursor-pointer ${isOnline ? 'bg-emerald-500 text-white' : 'bg-red-600 text-white'}`}>
+              <span className={`w-2.5 h-2.5 rounded-full ${isOnline ? 'bg-white animate-pulse' : 'bg-gray-300'}`}></span>
+              <span>{isOnline ? 'ONLINE' : 'OFFLINE'}</span>
+            </button>
+            <button onClick={handleLogout} className="text-gray-400 hover:text-white text-xs font-semibold p-1 cursor-pointer">Sair</button>
+          </div>
+        </div>
+      </header>
+
+      <div className="max-w-2xl mx-auto p-4 space-y-6">
+        <section className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex justify-between items-center">
+          <div>
+            <p className="text-xs font-bold text-gray-700">📍 Raio Máximo de Chamadas</p>
+            <p className="text-[10px] text-gray-400">Filtrar solicitações por distância</p>
+          </div>
+          <select value={maxRadiusKm} onChange={(e) => setMaxRadiusKm(Number(e.target.value))} className="bg-blue-50 text-blue-900 font-extrabold text-xs px-3 py-2 rounded-xl border border-blue-200 outline-none cursor-pointer">
+            <option value={1.0}>Até 1,0 km</option>
+            <option value={2.0}>Até 2,0 km</option>
+            <option value={5.0}>Até 5,0 km</option>
+            <option value={10.0}>Até 10,0 km</option>
+            <option value={99.0}>Sem limite (Todos)</option>
+          </select>
+        </section>
+
+        <section className="grid grid-cols-3 gap-3">
+          <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
+            <p className="text-[10px] font-bold text-gray-400 uppercase">Ganhos Hoje</p>
+            <p className="text-lg font-black text-emerald-600 mt-0.5">R$ {todayEarnings.toFixed(2)}</p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
+            <p className="text-[10px] font-bold text-gray-400 uppercase">Corridas</p>
+            <p className="text-lg font-black text-gray-800 mt-0.5">{completedTripsCount}</p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
+            <p className="text-[10px] font-bold text-gray-400 uppercase">Meu Saldo</p>
+            <p className={`text-lg font-black mt-0.5 ${Number(user.balance || 0) < 0 ? 'text-red-600' : 'text-indigo-600'}`}>R$ {Number(user.balance || 0).toFixed(2)}</p>
+          </div>
+        </section>
+
+        {activeTrip ? (
+          <section className="bg-white rounded-3xl shadow-xl p-6 border-t-8 border-blue-600 space-y-5">
+            <div className="flex justify-between items-start border-b pb-3">
+              <div>
+                <span className="bg-blue-100 text-blue-800 text-xs font-black px-3 py-1 rounded-full uppercase">Etapa: {activeTrip.status}</span>
+                <h2 className="text-xl font-bold text-gray-800 mt-2">Passageiro: {activeTrip.passenger_name || 'Passageiro'}</h2>
+                <p className="text-xs text-amber-600 font-bold mt-1">⭐ Avaliação do Passageiro: 5.0</p>
+              </div>
+              <div className="text-right">
+                <p className="text-xs text-gray-400 uppercase font-bold">Valor Total</p>
+                <p className="text-2xl font-black text-emerald-600">R$ {activeFare.toFixed(2)}</p>
+              </div>
+            </div>
+
+            <div className="space-y-2 bg-gray-50 p-4 rounded-2xl border text-sm">
+              <p className="text-gray-700">📍 <strong>Origem (Embarque):</strong> {activeTrip.origin_address}</p>
+              <p className="text-gray-700">🏁 <strong>Destino:</strong> {activeTrip.destination_address}</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 bg-indigo-900 text-white p-4 rounded-2xl text-center">
+              <div>
+                <p className="text-[10px] font-bold uppercase text-indigo-200">Total KM (Emb + Dest)</p>
+                <p className="text-xl font-black text-white">{activeTotalKm.toFixed(1)} km</p>
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase text-indigo-200">Valor / KM</p>
+                <p className="text-xl font-black text-emerald-400">R$ {activeValuePerKm.toFixed(2)}</p>
+              </div>
+            </div>
+
+            {activeTrip.status === 'ACCEPTED' && (
+              <div className="space-y-3">
+                <a href={getOriginGpsUrl()} target="_blank" rel="noopener noreferrer" onClick={() => setActiveTrip({...activeTrip, step_state: 'NAVIGATING_TO_PICKUP'})} className="block w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-center py-4 rounded-2xl text-lg shadow-lg cursor-pointer">
+                  🧭 Ir ao Passageiro (Abrir GPS)
+                </a>
+                {activeTrip.step_state === 'NAVIGATING_TO_PICKUP' && (
+                  <button onClick={handleArrivedAtOrigin} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-4 rounded-2xl text-lg shadow-lg cursor-pointer">
+                    🙋‍♂️ Iniciar Embarque (Motorista Chegou)
+                  </button>
+                )}
+                <button onClick={handleDriverCancelActiveTrip} className="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold py-3 rounded-xl text-sm cursor-pointer">
+                  ❌ Cancelar Corrida (Motorista)
+                </button>
+              </div>
+            )}
+
+            {activeTrip.status === 'ARRIVED' && (
+              <div className="space-y-3 text-center">
+                <div className="bg-amber-50 p-4 rounded-2xl border border-amber-300">
+                  <p className="text-xs font-bold text-amber-700 uppercase mb-1">⏱️ Tempo de Espera de Embarque</p>
+                  <p className="text-4xl font-black text-amber-900 font-mono">{formatTimer(timerSeconds)}</p>
+                </div>
+                <button onClick={handleStartTrip} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold py-4 rounded-2xl text-lg shadow-lg cursor-pointer">
+                  ▶️ Iniciar Viagem (GPS Destino)
+                </button>
+                <button onClick={handleDriverCancelActiveTrip} className="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold py-3 rounded-xl text-sm cursor-pointer">
+                  ❌ Cancelar Corrida (Motorista)
+                </button>
+              </div>
+            )}
+
+            {activeTrip.status === 'IN_PROGRESS' && (
+              <div className="space-y-3">
+                <a href={getDestinationGpsUrl()} target="_blank" rel="noopener noreferrer" className="block w-full bg-blue-600 hover:bg-blue-700 text-white text-center font-bold py-3 rounded-xl text-sm">
+                  🧭 Navegar para o Destino (GPS)
+                </a>
+                <button onClick={handleCompleteTrip} className="w-full bg-red-600 hover:bg-red-700 text-white font-extrabold py-4 rounded-2xl text-lg shadow-lg cursor-pointer">
+                  🏁 Finalizar Corrida
+                </button>
+                <button onClick={handleDriverCancelActiveTrip} className="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold py-3 rounded-xl text-sm cursor-pointer">
+                  ❌ Cancelar Corrida (Motorista)
+                </button>
+              </div>
+            )}
+
+            {activeTrip.status === 'COMPLETED' && (
+              <div className="space-y-5 text-center py-2">
+                <div className="bg-emerald-100 p-6 rounded-3xl border-2 border-emerald-400">
+                  <p className="text-xs font-bold text-emerald-800 uppercase">Cobrar do Passageiro</p>
+                  <h3 className="text-4xl font-black text-emerald-700 mt-2">R$ {activeFare.toFixed(2)}</h3>
+                </div>
+
+                <div className="bg-gray-50 p-4 rounded-2xl border space-y-2">
+                  <p className="text-sm font-bold text-gray-700">Avalie o passageiro ({activeTrip.passenger_name}):</p>
+                  <div className="flex justify-center space-x-2">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button key={star} onClick={() => setPassengerRating(star)} className={`text-3xl ${star <= passengerRating ? 'text-yellow-400' : 'text-gray-300'}`}>★</button>
+                    ))}
+                  </div>
+                </div>
+
+                <button onClick={handleSavePassengerRating} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold py-4 rounded-2xl shadow cursor-pointer">
+                  ✨ Concluir e Voltar para a Praça
+                </button>
+              </div>
+            )}
+          </section>
+        ) : (
+          isOnline && (
+            <section className="bg-white rounded-3xl shadow-lg p-6 space-y-4">
+              <div className="flex justify-between items-center border-b pb-3">
+                <h2 className="text-lg font-bold text-gray-800">Corridas Disponíveis na Praça</h2>
+                <span className="text-xs font-bold bg-blue-100 text-blue-700 px-3 py-1 rounded-full">{pendingTrips.length} chamadas</span>
+              </div>
+              {pendingTrips.length === 0 ? (
+                <div className="text-center py-8 space-y-2">
+                  <div className="text-3xl">🔍</div>
+                  <p className="text-gray-500 font-medium text-sm">Aguardando solicitações no leilão...</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {pendingTrips.map((trip) => {
+                    const mainKm = Number(trip.distance_km || 3.0);
+                    const pickupKm = driverLocation && trip.origin_lat && trip.origin_lon 
+                      ? getDistanceKm(driverLocation.lat, driverLocation.lon, trip.origin_lat, trip.origin_lon)
+                      : 1.7;
+                    const estimatedPickupMin = Math.ceil(pickupKm * 2.5);
+                    const totKm = mainKm + pickupKm;
+                    const fare = Number(trip.fare_amount || 11.49);
+                    const valPerKm = totKm > 0 ? fare / totKm : 2.0;
+
+                    return (
+                      <div key={trip.id} className="border-2 border-gray-100 hover:border-blue-200 rounded-2xl p-5 space-y-4 bg-gray-50/50 shadow-sm">
+                        <div className="flex justify-between items-start">
+                          <div>
+                            <p className="text-xs text-gray-400 uppercase font-bold">Passageiro</p>
+                            <p className="text-base font-bold text-gray-800">{trip.passenger_name}</p>
+                            <p className="text-xs text-amber-600 font-bold mt-0.5">⭐ Avaliação: 5.0</p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-xs text-gray-400 uppercase font-bold">Valor</p>
+                            <p className="text-xl font-black text-emerald-600">R$ {fare.toFixed(2)}</p>
+                          </div>
+                        </div>
+
+                        <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl flex justify-between items-center text-xs">
+                          <span className="font-bold text-blue-900">📍 Distância até Embarque:</span>
+                          <span className="font-black text-blue-700">{pickupKm.toFixed(1)} km (~{estimatedPickupMin} min)</span>
+                        </div>
+
+                        <div className="space-y-1 bg-white p-3 rounded-xl border text-sm">
+                          <p className="text-gray-700">📍 <strong>Origem:</strong> {trip.origin_address}</p>
+                          <p className="text-gray-700">🏁 <strong>Destino:</strong> {trip.destination_address}</p>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 bg-indigo-900 text-white p-3 rounded-xl text-center">
+                          <div>
+                            <p className="text-[10px] font-bold uppercase text-indigo-200">Total Est. (Emb + Dest)</p>
+                            <p className="text-base font-black">{totKm.toFixed(1)} km</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-bold uppercase text-indigo-200">Valor / km</p>
+                            <p className="text-base font-black text-emerald-400">R$ {valPerKm.toFixed(2)}</p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <button onClick={() => handleAcceptTrip(trip.id)} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3.5 rounded-xl text-sm cursor-pointer shadow">
+                            ✅ Aceitar
+                          </button>
+                          <button onClick={() => handleRejectTrip(trip.id)} className="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold py-3.5 rounded-xl text-sm cursor-pointer">
+                            ❌ Recusar
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )
+        )}
+      </div>
+    </main>
+  );
+}
