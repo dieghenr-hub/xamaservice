@@ -38,6 +38,9 @@ export default function HybridDriverPage() {
   });
   const [maxRadiusKm, setMaxRadiusKm] = useState<number>(2.0);
 
+  // Oculta exclusivamente "Ganhos Hoje" e "Meu Saldo" (e saldos do CRM)
+  const [hideFinancials, setHideFinancials] = useState<boolean>(false);
+
   const [loginIdentifier, setLoginIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
 
@@ -296,7 +299,17 @@ export default function HybridDriverPage() {
       setPendingTrips([]);
     }
 
-    const { data: completedData } = await supabase.from('trips').select('fare_amount').eq('status', 'COMPLETED');
+    // Filtragem de ganhos estritamente a partir de 00:00:00 de hoje (zera na virada do dia)
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayISOString = todayStart.toISOString();
+
+    const { data: completedData } = await supabase
+      .from('trips')
+      .select('fare_amount, created_at')
+      .eq('status', 'COMPLETED')
+      .gte('created_at', todayISOString);
+
     if (completedData) {
       setCompletedTripsCount(completedData.length);
       const sum = completedData.reduce((acc, curr) => acc + (Number(curr.fare_amount) || 0), 0);
@@ -377,23 +390,51 @@ export default function HybridDriverPage() {
     }
   }
 
-  // 🎯 GERADORES DE URL GPS OTIMIZADOS (MÁXIMA PRECISÃO EM PATOS DE MINAS)
+  // Normalização de alta precisão para endereços digitados em Patos de Minas - MG
+  function buildExactMapsNavigationUrl(lat?: number | string | null, lon?: number | string | null, rawAddress?: string | null) {
+    const numLat = Number(lat);
+    const numLon = Number(lon);
+
+    // 1. Se houver coordenadas geográficas válidas e reais (dentro da região de Patos de Minas)
+    if (!isNaN(numLat) && !isNaN(numLon) && numLat !== 0 && numLon !== 0) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${numLat},${numLon}&travelmode=driving`;
+    }
+
+    // 2. Normalização rigorosa de endereço digitado pelo passageiro
+    let addr = (rawAddress || '').trim();
+    if (!addr) return '#';
+
+    // Remove sufixos redundantes de cidade/estado/país para reconstruir de forma limpa
+    addr = addr
+      .replace(/,?\s*Patos de Minas.*$/i, '')
+      .replace(/,?\s*MG\b.*$/i, '')
+      .replace(/,?\s*Brasil\b.*$/i, '')
+      .trim();
+
+    // Expande abreviações comuns que confundem o parser do Google Maps
+    addr = addr
+      .replace(/^R\.\s*/i, 'Rua ')
+      .replace(/^Av\.\s*/i, 'Avenida ')
+      .replace(/^Al\.\s*/i, 'Alameda ')
+      .replace(/^Pç\.\s*/i, 'Praça ')
+      .replace(/^Pça\.\s*/i, 'Praça ')
+      .replace(/\bN[º°o]\s*/gi, '')
+      .replace(/\s+-\s+/g, ', ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const fullQuery = `${addr}, Patos de Minas - MG, 38700-000, Brasil`;
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fullQuery)}&travelmode=driving`;
+  }
+
   function getOriginGpsUrl() {
     if (!activeTrip) return '#';
-    if (activeTrip.origin_lat && activeTrip.origin_lon) {
-      return `https://www.google.com/maps/dir/?api=1&destination=${activeTrip.origin_lat},${activeTrip.origin_lon}&travelmode=driving`;
-    }
-    const cleanAddress = (activeTrip.origin_address || '').replace(/, Patos de Minas.*$/i, '');
-    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddress + ', Patos de Minas - MG, Brasil')}&travelmode=driving`;
+    return buildExactMapsNavigationUrl(activeTrip.origin_lat, activeTrip.origin_lon, activeTrip.origin_address);
   }
 
   function getDestinationGpsUrl() {
     if (!activeTrip) return '#';
-    if (activeTrip.destination_lat && activeTrip.destination_lon) {
-      return `https://www.google.com/maps/dir/?api=1&destination=${activeTrip.destination_lat},${activeTrip.destination_lon}&travelmode=driving`;
-    }
-    const cleanAddress = (activeTrip.destination_address || '').replace(/, Patos de Minas.*$/i, '');
-    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddress + ', Patos de Minas - MG, Brasil')}&travelmode=driving`;
+    return buildExactMapsNavigationUrl(activeTrip.destination_lat, activeTrip.destination_lon, activeTrip.destination_address);
   }
 
   async function handleArrivedAtOrigin() {
@@ -743,14 +784,22 @@ export default function HybridDriverPage() {
     return (
       <main className="min-h-screen bg-gray-100 p-6 pb-16">
         <div className="max-w-6xl mx-auto space-y-6">
-          <header className="flex justify-between items-center bg-gray-900 text-white p-6 rounded-3xl shadow-xl">
+          <header className="flex flex-col md:flex-row justify-between items-start md:items-center bg-gray-900 text-white p-6 rounded-3xl shadow-xl gap-4">
             <div>
               <h1 className="text-2xl font-black">📊 Central CRM & Torre Operacional</h1>
               <p className="text-xs text-gray-400 mt-0.5">Gestão avançada de motoristas, corridas e parâmetros de cálculo</p>
             </div>
-            <button onClick={() => setAdminSubView('selector')} className="bg-gray-800 hover:bg-gray-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl border border-gray-700 cursor-pointer">
-              ← Voltar ao Menu
-            </button>
+            <div className="flex items-center space-x-3">
+              <button 
+                onClick={() => setHideFinancials(!hideFinancials)} 
+                className="bg-gray-800 hover:bg-gray-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl border border-gray-700 cursor-pointer flex items-center space-x-2 transition-all shadow"
+              >
+                <span>{hideFinancials ? '🙈 Oculto' : '👁️ Visível'}</span>
+              </button>
+              <button onClick={() => setAdminSubView('selector')} className="bg-gray-800 hover:bg-gray-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl border border-gray-700 cursor-pointer">
+                ← Voltar ao Menu
+              </button>
+            </div>
           </header>
 
           <div className="flex space-x-2 bg-white p-2 rounded-2xl shadow-sm border border-gray-200">
@@ -773,11 +822,15 @@ export default function HybridDriverPage() {
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
                   <p className="text-xs font-bold text-gray-400 uppercase">Faturamento Bruto</p>
-                  <p className="text-2xl font-black text-emerald-600 mt-2">R$ {totalRevenue.toFixed(2)}</p>
+                  <p className="text-2xl font-black text-emerald-600 mt-2">
+                    {hideFinancials ? 'R$ ••••••' : `R$ ${totalRevenue.toFixed(2)}`}
+                  </p>
                 </div>
                 <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
                   <p className="text-xs font-bold text-gray-400 uppercase">Taxa Plataforma (10%)</p>
-                  <p className="text-2xl font-black text-indigo-600 mt-2">R$ {platformEarn.toFixed(2)}</p>
+                  <p className="text-2xl font-black text-indigo-600 mt-2">
+                    {hideFinancials ? 'R$ ••••••' : `R$ ${platformEarn.toFixed(2)}`}
+                  </p>
                 </div>
                 <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
                   <p className="text-xs font-bold text-gray-400 uppercase">Motoristas Cadastrados</p>
@@ -835,7 +888,11 @@ export default function HybridDriverPage() {
                             <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${d.is_approved ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'}`}>{d.is_approved ? 'APROVADO' : 'PENDENTE'}</span>
                             {d.is_blocked && <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-red-100 text-red-800">BLOQUEADO</span>}
                           </td>
-                          <td className="p-3 font-bold"><span className={balance < 0 ? 'text-red-600 font-black' : 'text-emerald-600'}>R$ {balance.toFixed(2)}</span></td>
+                          <td className="p-3 font-bold">
+                            <span className={balance < 0 ? 'text-red-600 font-black' : 'text-emerald-600'}>
+                              {hideFinancials ? 'R$ ••••••' : `R$ ${balance.toFixed(2)}`}
+                            </span>
+                          </td>
                           <td className="p-3 text-right space-x-1">
                             {!d.is_approved ? (
                               <button onClick={() => handleApproveDriver(d.id, true)} className="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg font-bold cursor-pointer">Aprovar</button>
@@ -876,7 +933,9 @@ export default function HybridDriverPage() {
                         <td className="p-3 font-bold text-gray-800">{t.passenger_name}</td>
                         <td className="p-3 text-gray-600 max-w-xs truncate">{t.origin_address} ➔ {t.destination_address}</td>
                         <td className="p-3 text-gray-600">{t.driver_name || 'Não atribuído'}</td>
-                        <td className="p-3 font-bold text-emerald-600">R$ {Number(t.fare_amount || 0).toFixed(2)}</td>
+                        <td className="p-3 font-bold text-emerald-600">
+                          {`R$ ${Number(t.fare_amount || 0).toFixed(2)}`}
+                        </td>
                         <td className="p-3"><span className="px-2 py-1 rounded-full font-bold text-[10px] bg-blue-100 text-blue-800">{t.status}</span></td>
                       </tr>
                     ))}
@@ -951,14 +1010,22 @@ export default function HybridDriverPage() {
               <p className="text-xs text-gray-400">{user.vehicleModel || 'Painel Operacional'} • <span className="uppercase">{user.vehiclePlate || 'ADM'}</span></p>
             </div>
           </div>
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-2">
+            <button 
+              onClick={() => setHideFinancials(!hideFinancials)} 
+              className="bg-gray-800 hover:bg-gray-700 text-white text-[11px] font-bold px-3 py-2 rounded-xl border border-gray-700 cursor-pointer flex items-center space-x-1 transition-all shadow"
+              title="Ocultar / Exibir Ganhos Hoje e Meu Saldo"
+            >
+              <span>{hideFinancials ? '🙈' : '👁️'}</span>
+            </button>
+
             {user.type === 'admin' && (
-              <button onClick={() => setAdminSubView('selector')} className="bg-indigo-600 text-white text-[11px] font-bold px-3 py-1.5 rounded-xl cursor-pointer">
+              <button onClick={() => setAdminSubView('selector')} className="bg-indigo-600 text-white text-[11px] font-bold px-3 py-2 rounded-xl cursor-pointer">
                 Menu ADM
               </button>
             )}
-            <button onClick={toggleOnlineStatus} className={`px-4 py-2 rounded-full text-xs font-black uppercase tracking-wider transition-all flex items-center space-x-2 shadow cursor-pointer ${isOnline ? 'bg-emerald-500 text-white' : 'bg-red-600 text-white'}`}>
-              <span className={`w-2.5 h-2.5 rounded-full ${isOnline ? 'bg-white animate-pulse' : 'bg-gray-300'}`}></span>
+            <button onClick={toggleOnlineStatus} className={`px-3 py-2 rounded-full text-xs font-black uppercase tracking-wider transition-all flex items-center space-x-1.5 shadow cursor-pointer ${isOnline ? 'bg-emerald-500 text-white' : 'bg-red-600 text-white'}`}>
+              <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-white animate-pulse' : 'bg-gray-300'}`}></span>
               <span>{isOnline ? 'ONLINE' : 'OFFLINE'}</span>
             </button>
             <button onClick={handleLogout} className="text-gray-400 hover:text-white text-xs font-semibold p-1 cursor-pointer">Sair</button>
@@ -981,10 +1048,13 @@ export default function HybridDriverPage() {
           </select>
         </section>
 
+        {/* Ocultação aplicada EXCLUSIVAMENTE em "Ganhos Hoje" e "Meu Saldo" */}
         <section className="grid grid-cols-3 gap-3">
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
             <p className="text-[10px] font-bold text-gray-400 uppercase">Ganhos Hoje</p>
-            <p className="text-lg font-black text-emerald-600 mt-0.5">R$ {todayEarnings.toFixed(2)}</p>
+            <p className="text-lg font-black text-emerald-600 mt-0.5">
+              {hideFinancials ? 'R$ ••••••' : `R$ ${todayEarnings.toFixed(2)}`}
+            </p>
           </div>
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
             <p className="text-[10px] font-bold text-gray-400 uppercase">Corridas</p>
@@ -992,7 +1062,9 @@ export default function HybridDriverPage() {
           </div>
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
             <p className="text-[10px] font-bold text-gray-400 uppercase">Meu Saldo</p>
-            <p className={`text-lg font-black mt-0.5 ${Number(user.balance || 0) < 0 ? 'text-red-600' : 'text-indigo-600'}`}>R$ {Number(user.balance || 0).toFixed(2)}</p>
+            <p className={`text-lg font-black mt-0.5 ${Number(user.balance || 0) < 0 ? 'text-red-600' : 'text-indigo-600'}`}>
+              {hideFinancials ? 'R$ ••••••' : `R$ ${Number(user.balance || 0).toFixed(2)}`}
+            </p>
           </div>
         </section>
 
@@ -1006,7 +1078,9 @@ export default function HybridDriverPage() {
               </div>
               <div className="text-right">
                 <p className="text-xs text-gray-400 uppercase font-bold">Valor Total</p>
-                <p className="text-2xl font-black text-emerald-600">R$ {activeFare.toFixed(2)}</p>
+                <p className="text-2xl font-black text-emerald-600">
+                  {`R$ ${activeFare.toFixed(2)}`}
+                </p>
               </div>
             </div>
 
@@ -1075,7 +1149,9 @@ export default function HybridDriverPage() {
               <div className="space-y-5 text-center py-2">
                 <div className="bg-emerald-100 p-6 rounded-3xl border-2 border-emerald-400">
                   <p className="text-xs font-bold text-emerald-800 uppercase">Cobrar do Passageiro</p>
-                  <h3 className="text-4xl font-black text-emerald-700 mt-2">R$ {activeFare.toFixed(2)}</h3>
+                  <h3 className="text-4xl font-black text-emerald-700 mt-2">
+                    {`R$ ${activeFare.toFixed(2)}`}
+                  </h3>
                 </div>
 
                 <div className="bg-gray-50 p-4 rounded-2xl border space-y-2">
@@ -1127,7 +1203,9 @@ export default function HybridDriverPage() {
                           </div>
                           <div className="text-right">
                             <p className="text-xs text-gray-400 uppercase font-bold">Valor</p>
-                            <p className="text-xl font-black text-emerald-600">R$ {fare.toFixed(2)}</p>
+                            <p className="text-xl font-black text-emerald-600">
+                              {`R$ ${fare.toFixed(2)}`}
+                            </p>
                           </div>
                         </div>
 
