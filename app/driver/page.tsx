@@ -11,7 +11,6 @@ export default function HybridDriverPage() {
   const [isMounted, setIsMounted] = useState(false);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
 
-  // Inicialização síncrona segura: impede que o gesto de deslizar limpe o usuário e volte ao login
   const [user, setUser] = useState<any>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -51,6 +50,7 @@ export default function HybridDriverPage() {
   const [regVehicleYear, setRegVehicleYear] = useState('');
   const [regVehiclePlate, setRegVehiclePlate] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [isRegistering, setIsRegistering] = useState(false);
   const [registerSuccessMessage, setRegisterSuccessMessage] = useState(false);
 
   const [driverLocation, setDriverLocation] = useState<{ lat: number; lon: number } | null>(null);
@@ -178,7 +178,6 @@ export default function HybridDriverPage() {
     }
   }
 
-  // Verificação de cancelamento vindo do PASSAGEIRO
   useEffect(() => {
     if (!activeTrip?.id) return;
     const tripId = activeTrip.id;
@@ -299,7 +298,6 @@ export default function HybridDriverPage() {
       setPendingTrips([]);
     }
 
-    // Filtragem de ganhos estritamente a partir de 00:00:00 de hoje (zera na virada do dia)
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
     const todayISOString = todayStart.toISOString();
@@ -390,28 +388,23 @@ export default function HybridDriverPage() {
     }
   }
 
-  // Normalização de alta precisão para endereços digitados em Patos de Minas - MG
   function buildExactMapsNavigationUrl(lat?: number | string | null, lon?: number | string | null, rawAddress?: string | null) {
     const numLat = Number(lat);
     const numLon = Number(lon);
 
-    // 1. Se houver coordenadas geográficas válidas e reais (dentro da região de Patos de Minas)
     if (!isNaN(numLat) && !isNaN(numLon) && numLat !== 0 && numLon !== 0) {
       return `https://www.google.com/maps/dir/?api=1&destination=${numLat},${numLon}&travelmode=driving`;
     }
 
-    // 2. Normalização rigorosa de endereço digitado pelo passageiro
     let addr = (rawAddress || '').trim();
     if (!addr) return '#';
 
-    // Remove sufixos redundantes de cidade/estado/país para reconstruir de forma limpa
     addr = addr
       .replace(/,?\s*Patos de Minas.*$/i, '')
       .replace(/,?\s*MG\b.*$/i, '')
       .replace(/,?\s*Brasil\b.*$/i, '')
       .trim();
 
-    // Expande abreviações comuns que confundem o parser do Google Maps
     addr = addr
       .replace(/^R\.\s*/i, 'Rua ')
       .replace(/^Av\.\s*/i, 'Avenida ')
@@ -578,26 +571,38 @@ export default function HybridDriverPage() {
 
   async function handleRegisterDriver(e: React.FormEvent) {
     e.preventDefault();
-    
-    const payload = {
-      full_name: regName,
-      name: regName,
-      email: regEmail,
-      phone: regPhone,
-      vehicle_model: `${regVehicleModel} (${regVehicleYear})`,
-      vehicle_plate: regVehiclePlate.toUpperCase(),
-      password: regPassword,
-      is_approved: false,
-      is_online: false,
-      status: 'pending',
-      balance: 0
-    };
+    if (isRegistering) return;
+    setIsRegistering(true);
 
-    const { error } = await supabase.from('drivers').insert([payload]);
-    if (!error) {
-      setRegisterSuccessMessage(true);
-    } else {
-      alert('Erro ao realizar cadastro. Verifique os dados informados.');
+    try {
+      const cleanPhone = regPhone.replace(/\D/g, '');
+      const cleanEmail = regEmail.trim().toLowerCase();
+
+      const payload = {
+        name: regName.trim(),
+        email: cleanEmail,
+        phone: cleanPhone,
+        vehicle_model: `${regVehicleModel.trim()} (${regVehicleYear.trim()})`,
+        vehicle_plate: regVehiclePlate.trim().toUpperCase(),
+        password: regPassword,
+        is_approved: false,
+        is_online: false,
+        status: 'pending',
+        balance: 0
+      };
+
+      const { error } = await supabase.from('drivers').insert([payload]);
+
+      if (!error) {
+        setRegisterSuccessMessage(true);
+      } else {
+        console.error('Erro detalhado Supabase (drivers):', error);
+        alert(`Erro ao cadastrar: ${error.message || 'Verifique os dados ou permissões do banco.'}`);
+      }
+    } catch (err: any) {
+      alert(`Falha inesperada: ${err?.message || 'Tente novamente.'}`);
+    } finally {
+      setIsRegistering(false);
     }
   }
 
@@ -709,8 +714,12 @@ export default function HybridDriverPage() {
                     <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Senha de Acesso</label>
                     <input type="password" value={regPassword} onChange={(e) => setRegPassword(e.target.value)} required placeholder="••••••••" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
                   </div>
-                  <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl shadow cursor-pointer text-xs uppercase tracking-wider mt-2">
-                    Finalizar Cadastro
+                  <button 
+                    type="submit" 
+                    disabled={isRegistering}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-400 text-white font-bold py-3 rounded-xl shadow cursor-pointer text-xs uppercase tracking-wider mt-2"
+                  >
+                    {isRegistering ? '⏳ Enviando Cadastro...' : 'Finalizar Cadastro'}
                   </button>
                   <div className="text-center pt-2">
                     <button type="button" onClick={() => setAuthView('home')} className="text-gray-500 text-xs font-semibold hover:underline cursor-pointer">
@@ -1048,7 +1057,6 @@ export default function HybridDriverPage() {
           </select>
         </section>
 
-        {/* Ocultação aplicada EXCLUSIVAMENTE em "Ganhos Hoje" e "Meu Saldo" */}
         <section className="grid grid-cols-3 gap-3">
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
             <p className="text-[10px] font-bold text-gray-400 uppercase">Ganhos Hoje</p>
