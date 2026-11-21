@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+﻿import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://fqsgiqzeaelzvwjattnz.supabase.co';
@@ -29,10 +29,26 @@ async function sendTelegramMessage(chatId: string | number, text: string, replyM
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { tripId, action, driverName, vehicleModel, vehiclePlate, finalFare } = body;
+    const { tripId, action, driverName, vehicleModel, vehiclePlate, finalFare, driverId } = body;
 
     if (!tripId || !action) {
       return NextResponse.json({ error: 'Parâmetros insuficientes' }, { status: 400 });
+    }
+
+    // Recusa individual: NÃO encerra a corrida globalmente nem notifica cancelamento ao passageiro
+    if (action === 'DRIVER_REJECT') {
+      const { data: currentTrip } = await supabase
+        .from('trips')
+        .select('id, status')
+        .eq('id', tripId)
+        .maybeSingle();
+
+      return NextResponse.json({
+        success: true,
+        rejected: true,
+        driverId: driverId || driverName || null,
+        tripStatus: currentTrip?.status || 'PENDING'
+      });
     }
 
     let updateData: any = {};
@@ -61,15 +77,19 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Ação inválida' }, { status: 400 });
     }
 
-    const { data: updatedTrip, error: updateError } = await supabase
-      .from('trips')
-      .update(updateData)
-      .eq('id', tripId)
-      .select()
-      .maybeSingle();
+    let query = supabase.from('trips').update(updateData).eq('id', tripId);
+    if (action === 'EXPIRED') {
+      query = query.eq('status', 'PENDING');
+    }
+
+    const { data: updatedTrip, error: updateError } = await query.select().maybeSingle();
 
     if (updateError) {
       return NextResponse.json({ error: updateError.message }, { status: 500 });
+    }
+
+    if (action === 'EXPIRED' && !updatedTrip) {
+      return NextResponse.json({ success: true, alreadyHandled: true });
     }
 
     const tripObj = updatedTrip || {};
@@ -87,7 +107,7 @@ export async function POST(request: Request) {
         const dPlate = vehiclePlate || tripObj.driver_plate || 'ABC-1234';
         const cancelKeyboard = { inline_keyboard: [[{ text: '❌ Cancelar Corrida', callback_data: `cancel_${tripId}` }]] };
 
-        await sendTelegramMessage(chatId, `🎉 <b>Corrida Aceita!</b>\n\n🚗 <b>Motorista:</b> ${dName}\n🚘 <b>Veículo:</b> ${dModel}\n🪪 <b>Placa:</b> <code>${dPlate}</code>\n\nO motorista está a caminho do local de embarque! 📍`, cancelKeyboard);
+        await sendTelegramMessage(chatId, `🎉 <b>Corrida Aceita!</b>\n\n🚗 <b>Motorista:</b> ${dName}\n🚙 <b>Veículo:</b> ${dModel}\n🪪 <b>Placa:</b> <code>${dPlate}</code>\n\nO motorista está a caminho do local de embarque! 📍`, cancelKeyboard);
       } else if (action === 'ARRIVED') {
         await sendTelegramMessage(chatId, `🚖 <b>Seu motorista chegou!</b>\n\nO motorista já está aguardando no local de embarque. Por favor, dirija-se ao veículo! 🚗💨`);
       } else if (action === 'START_TRIP') {
@@ -97,7 +117,7 @@ export async function POST(request: Request) {
         const ratingKeyboard = { inline_keyboard: [[{ text: '⭐ 1', callback_data: `rate_${tripId}_1` }, { text: '⭐ 2', callback_data: `rate_${tripId}_2` }, { text: '⭐ 3', callback_data: `rate_${tripId}_3` }, { text: '⭐ 4', callback_data: `rate_${tripId}_4` }, { text: '⭐ 5', callback_data: `rate_${tripId}_5` }]] };
         await sendTelegramMessage(chatId, `🏁 <b>Viagem Finalizada com Sucesso!</b>\n\n💰 <b>Valor total a pagar:</b> R$ ${fare}\n\nPor favor, avalie o atendimento do motorista abaixo:`, ratingKeyboard);
       } else if (action === 'EXPIRED') {
-        await sendTelegramMessage(chatId, `⌛ <b>Solicitação Expirada</b>\n\nNenhum motorista aceitou sua corrida no momento. Para tentar novamente, envie o comando /start.`);
+        await sendTelegramMessage(chatId, `⏳ <b>Solicitação Encerrada</b>\n\nConcluímos 3 ciclos de busca e nenhum motorista aceitou sua corrida no momento. Para tentar novamente, envie /start.`);
       } else if (action === 'DRIVER_CANCEL') {
         await sendTelegramMessage(chatId, `❌ <b>O motorista cancelou a corrida.</b>\n\nPedimos desculpas pelo transtorno. Envie /start para solicitar uma nova corrida.`);
       }

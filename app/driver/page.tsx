@@ -277,20 +277,47 @@ export default function HybridDriverPage() {
       const { data: pendingData } = await supabase.from('trips').select('*').eq('status', 'PENDING').order('created_at', { ascending: false });
       if (pendingData) {
         const now = new Date().getTime();
-        const filtered = pendingData.filter(trip => {
-          if (rejectedTripIds.includes(trip.id)) return false;
+        const cycleDurationSec = 20;
+        const maxCycles = 3;
+        const totalAuctionWindowSec = cycleDurationSec * maxCycles;
+
+        const activeAuctionTrips: any[] = [];
+
+        for (const trip of pendingData) {
           const createdAt = new Date(trip.created_at || now).getTime();
-          const elapsedSeconds = (now - createdAt) / 1000;
-          if (!trip.origin_lat || !trip.origin_lon || !driverLocation) return true;
-          const distToDriver = getDistanceKm(driverLocation.lat, driverLocation.lon, trip.origin_lat, trip.origin_lon);
-          if (elapsedSeconds <= 10) return distToDriver <= 0.8;
-          if (elapsedSeconds > 10 && elapsedSeconds <= 17) {
-            if (maxRadiusKm === 99) return true;
-            return distToDriver <= maxRadiusKm;
+          const elapsedSeconds = Math.max(0, (now - createdAt) / 1000);
+          const currentCycle = Math.min(maxCycles, Math.floor(elapsedSeconds / cycleDurationSec) + 1);
+
+          // Encerra automaticamente apenas após completar os 3 ciclos de leilão
+          if (elapsedSeconds >= totalAuctionWindowSec) {
+            fetch('/api/trips/status', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tripId: trip.id, action: 'EXPIRED' })
+            }).catch(() => {});
+            continue;
           }
-          return true;
-        });
-        setPendingTrips(filtered);
+
+          if (rejectedTripIds.includes(trip.id)) continue;
+
+          if (!trip.origin_lat || !trip.origin_lon || !driverLocation) {
+            activeAuctionTrips.push({ ...trip, _auctionCycle: currentCycle, _maxCycles: maxCycles });
+            continue;
+          }
+
+          const distToDriver = getDistanceKm(driverLocation.lat, driverLocation.lon, trip.origin_lat, trip.origin_lon);
+          if (currentCycle === 1) {
+            if (distToDriver <= 0.8) activeAuctionTrips.push({ ...trip, _auctionCycle: currentCycle, _maxCycles: maxCycles });
+          } else if (currentCycle === 2) {
+            if (maxRadiusKm === 99 || distToDriver <= maxRadiusKm) {
+              activeAuctionTrips.push({ ...trip, _auctionCycle: currentCycle, _maxCycles: maxCycles });
+            }
+          } else {
+            activeAuctionTrips.push({ ...trip, _auctionCycle: currentCycle, _maxCycles: maxCycles });
+          }
+        }
+
+        setPendingTrips(activeAuctionTrips);
       } else {
         setPendingTrips([]);
       }
@@ -375,13 +402,18 @@ export default function HybridDriverPage() {
   }
 
   async function handleRejectTrip(tripId: string) {
-    setRejectedTripIds(prev => [...prev, tripId]);
+    setRejectedTripIds(prev => (prev.includes(tripId) ? prev : [...prev, tripId]));
     setPendingTrips(prev => prev.filter(t => t.id !== tripId));
     try {
       await fetch('/api/trips/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tripId, action: 'DRIVER_CANCEL' })
+        body: JSON.stringify({
+          tripId,
+          action: 'DRIVER_REJECT',
+          driverId: user?.id || null,
+          driverName: user?.name || null
+        })
       });
     } catch (err) {
       console.error('Erro ao notificar recusa:', err);
