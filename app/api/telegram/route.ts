@@ -7,6 +7,16 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 
+// Bounding box de Patos de Minas - MG (Oeste, Norte, Leste, Sul)
+const PATOS_VIEWBOX = '-46.62,-18.48,-46.42,-18.68';
+const PATOS_CENTER = { lat: -18.5794, lon: -46.5184 };
+
+type PlaceCandidate = {
+  label: string;
+  lat: number;
+  lon: number;
+};
+
 type SessionData = {
   step: string;
   origin?: string;
@@ -17,6 +27,8 @@ type SessionData = {
   destLon?: number;
   fare?: number;
   distance?: number;
+  candidates?: PlaceCandidate[];
+  searchTarget?: 'origin' | 'destination';
 };
 
 const userSessions = new Map<number, SessionData>();
@@ -58,8 +70,8 @@ async function editTelegramMessage(chatId: number | string, messageId: number, t
   }
 }
 
-function getMetersDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371000;
+function getDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
   const dLat = (lat2 - lat1) * (Math.PI / 180);
   const dLon = (lon2 - lon1) * (Math.PI / 180);
   const a =
@@ -71,70 +83,125 @@ function getMetersDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
   return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
-async function findNearbyPlaceName(lat: number, lon: number): Promise<string | null> {
-  try {
-    const delta = 0.0018; // ~200m de raio ao redor do pino
-    const viewbox = `${lon - delta},${lat + delta},${lon + delta},${lat - delta}`;
-    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&extratags=1&limit=8&bounded=1&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent('bar restaurante supermercado hospital clinica igreja parque teatro empresa')}`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'XamaCarApp/1.0' }
-    });
-    const results = await res.json();
-    if (!Array.isArray(results) || results.length === 0) return null;
+function formatNominatimCandidate(item: any, includeCity = false): PlaceCandidate | null {
+  const lat = Number(item.lat);
+  const lon = Number(item.lon);
+  if (isNaN(lat) || isNaN(lon)) return null;
 
-    let bestLabel: string | null = null;
-    let bestScore = Infinity;
+  const addr = item.address || {};
+  const displayParts = String(item.display_name || '').split(',');
+  const rawName = String(item.name || '').trim();
+  const road = addr.road || addr.pedestrian || addr.footway || '';
+  const houseNumber = addr.house_number || '';
+  const suburb = addr.suburb || addr.neighbourhood || addr.quarter || '';
+  const city = addr.city || addr.town || addr.municipality || '';
 
-    for (const item of results) {
-      const itemLat = Number(item.lat);
-      const itemLon = Number(item.lon);
-      if (isNaN(itemLat) || isNaN(itemLon)) continue;
+  const streetPart = road ? (houseNumber ? `${road}, ${houseNumber}` : road) : '';
+  let title = rawName || streetPart || (displayParts[0] || '').trim();
+  if (!title) return null;
 
-      const distMeters = getMetersDistance(lat, lon, itemLat, itemLon);
-      if (distMeters > 220) continue;
-
-      const rawName = (item.name || '').trim();
-      const displayParts = (item.display_name || '').split(',');
-      const candidateName = rawName || (displayParts[0] || '').trim();
-      if (!candidateName || /^\d+$/.test(candidateName)) continue;
-
-      const cls = String(item.class || '').toLowerCase();
-      const type = String(item.type || '').toLowerCase();
-      const isPoi =
-        ['amenity', 'shop', 'tourism', 'leisure', 'healthcare', 'place_of_worship'].includes(cls) ||
-        ['hospital', 'clinic', 'doctors', 'pharmacy', 'supermarket', 'convenience', 'restaurant', 'cafe', 'bar', 'pub', 'theatre', 'place_of_worship', 'park', 'playground', 'mall', 'bank', 'school', 'university'].includes(type);
-
-      const penalty = isPoi ? 0 : 80;
-      const score = distMeters + penalty;
-
-      if (score < bestScore) {
-        bestScore = score;
-        const addr = item.address || {};
-        const streetOrSuburb = addr.road || addr.suburb || addr.neighbourhood || (displayParts[1] || '').trim();
-        bestLabel = streetOrSuburb && !candidateName.toLowerCase().includes(String(streetOrSuburb).toLowerCase())
-          ? `${candidateName} (${streetOrSuburb})`
-          : candidateName;
-      }
-    }
-
-    return bestLabel;
-  } catch (e) {
-    console.error('Erro na busca de estabelecimentos próximos:', e);
-    return null;
+  const secondaryParts: string[] = [];
+  if (streetPart && !title.toLowerCase().includes(streetPart.toLowerCase())) {
+    secondaryParts.push(streetPart);
   }
+  if (suburb && !title.toLowerCase().includes(suburb.toLowerCase())) {
+    secondaryParts.push(suburb);
+  }
+  if (includeCity && city && !city.toLowerCase().includes('patos de minas')) {
+    secondaryParts.push(city);
+  }
+
+  const label = secondaryParts.length > 0 ? `${title} — ${secondaryParts.join(', ')}` : title;
+  return { label, lat, lon };
+}
+
+async function searchPlacesFocused(
+  rawQuery: string,
+  refLat?: number,
+  refLon?: number
+): Promise<PlaceCandidate[]> {
+  const cleanQuery = rawQuery.trim();
+  if (!cleanQuery) return [];
+
+  const anchorLat = typeof refLat === 'number' ? refLat : PATOS_CENTER.lat;
+  const anchorLon = typeof refLon === 'number' ? refLon : PATOS_CENTER.lon;
+
+  const queriesToTry = [
+    `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=12&countrycodes=br&bounded=1&viewbox=${encodeURIComponent(PATOS_VIEWBOX)}&q=${encodeURIComponent(cleanQuery)}`,
+    `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=12&countrycodes=br&bounded=1&viewbox=${encodeURIComponent(PATOS_VIEWBOX)}&q=${encodeURIComponent(`${cleanQuery}, Patos de Minas`)}`
+  ];
+
+  const collected: PlaceCandidate[] = [];
+  const seenLabels = new Set<string>();
+
+  for (const url of queriesToTry) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'XamaCarApp/1.0' }
+      });
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        for (const item of data) {
+          const parsed = formatNominatimCandidate(item, false);
+          if (!parsed) continue;
+          const key = parsed.label.toLowerCase();
+          if (!seenLabels.has(key)) {
+            seenLabels.add(key);
+            collected.push(parsed);
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Erro na busca local Patos de Minas:', err);
+    }
+    if (collected.length >= 6) break;
+  }
+
+  // Só busca fora de Patos de Minas se NÃO encontrou nada dentro da cidade
+  if (collected.length === 0) {
+    try {
+      const fallbackUrl = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&countrycodes=br&q=${encodeURIComponent(cleanQuery)}`;
+      const res = await fetch(fallbackUrl, {
+        headers: { 'User-Agent': 'XamaCarApp/1.0' }
+      });
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        for (const item of data) {
+          const parsed = formatNominatimCandidate(item, true);
+          if (!parsed) continue;
+          const key = parsed.label.toLowerCase();
+          if (!seenLabels.has(key)) {
+            seenLabels.add(key);
+            collected.push(parsed);
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Erro na busca externa fallback:', err);
+    }
+  }
+
+  // Ordena do mais próximo para o mais distante do ponto de referência
+  collected.sort(
+    (a, b) =>
+      getDistanceKm(anchorLat, anchorLon, a.lat, a.lon) -
+      getDistanceKm(anchorLat, anchorLon, b.lat, b.lon)
+  );
+
+  return collected.slice(0, 6);
 }
 
 async function getReverseGeocode(lat: number, lon: number): Promise<string> {
   try {
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1&namedetails=1&extratags=1`,
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1&namedetails=1`,
       {
         headers: { 'User-Agent': 'XamaCarApp/1.0' }
       }
     );
     const data = await res.json();
     const addr = data?.address || {};
-    const road = addr.road || addr.pedestrian || addr.footway || addr.path || '';
+    const road = addr.road || addr.pedestrian || addr.footway || '';
     const houseNumber = addr.house_number || '';
     const suburb = addr.suburb || addr.neighbourhood || addr.quarter || '';
     const streetWithNumber = road ? (houseNumber ? `${road}, ${houseNumber}` : road) : '';
@@ -147,7 +214,7 @@ async function getReverseGeocode(lat: number, lon: number): Promise<string> {
       addr.healthcare ||
       addr.building ||
       addr.office ||
-      (data?.namedetails?.name && !road ? data.namedetails.name : '');
+      '';
 
     if (directPoi && String(directPoi).trim()) {
       const poiClean = String(directPoi).trim();
@@ -155,11 +222,6 @@ async function getReverseGeocode(lat: number, lon: number): Promise<string> {
       return detail && !poiClean.toLowerCase().includes(String(detail).toLowerCase())
         ? `${poiClean} — ${detail}`
         : poiClean;
-    }
-
-    const nearbyPlace = await findNearbyPlaceName(lat, lon);
-    if (nearbyPlace) {
-      return streetWithNumber ? `${nearbyPlace} • ${streetWithNumber}` : nearbyPlace;
     }
 
     if (streetWithNumber) {
@@ -199,9 +261,8 @@ async function askDestinationPrompt(chatId: number | string) {
   await sendTelegramMessage(
     chatId,
     `🏁 <b>Agora defina o destino:</b>\n` +
-    `• Clique no <b>clipe (📎)</b>, selecione <b>Localização</b> e coloque o pino no local de destino desejado (ou escolha um estabelecimento/ponto de referência no mapa);\n` +
-    `• Ou utilize a lupa do mapa / sugestões de referência.\n\n` +
-    `⚠️ <i>Não utilize a barra de mensagem para digitar endereços.</i>`
+    `• <b>Digite o nome do local ou estabelecimento</b> (ex: <i>Supermercado</i>, <i>Hospital Regional</i>, <i>Rua Major Gote</i>) para ver as opções em Patos de Minas;\n` +
+    `• Ou toque no <b>clipe (📎) → Localização</b> para marcar o pino no mapa.`
   );
 }
 
@@ -233,6 +294,7 @@ async function presentFareSummary(chatId: number | string, session: SessionData)
   session.fare = Number(calculatedFare.toFixed(2));
   session.distance = Number(distanceKm.toFixed(2));
   session.step = 'CONFIRMATION';
+  delete session.candidates;
   userSessions.set(Number(chatId), session);
 
   const confirmationKeyboard = {
@@ -275,6 +337,93 @@ export async function POST(req: Request) {
 
       const session = userSessions.get(chatId);
 
+      // Seleção de um estabelecimento/endereço da lista sugerida
+      if (data.startsWith('pick_')) {
+        const idx = Number(data.replace('pick_', ''));
+        if (!session || !session.candidates || !session.candidates[idx]) {
+          await sendTelegramMessage(chatId, '❌ Opção expirada. Digite o nome do local novamente ou envie /start.');
+          return NextResponse.json({ success: true });
+        }
+
+        const chosen = session.candidates[idx];
+
+        if (session.searchTarget === 'origin') {
+          session.origin = chosen.label;
+          session.lat = chosen.lat;
+          session.lon = chosen.lon;
+          session.step = 'CONFIRM_ORIGIN';
+          delete session.candidates;
+          userSessions.set(chatId, session);
+
+          const originKeyboard = {
+            inline_keyboard: [
+              [
+                { text: '✅ Sim, é essa origem', callback_data: 'origin_yes' },
+                { text: '🔄 Escolher outro', callback_data: 'origin_retry' }
+              ]
+            ]
+          };
+
+          await editTelegramMessage(
+            chatId,
+            messageId,
+            `📍 <b>Origem selecionada:</b>\n${chosen.label}\n\nConfirma essa localização de <b>origem</b>?`,
+            originKeyboard
+          );
+        } else {
+          session.destination = chosen.label;
+          session.destLat = chosen.lat;
+          session.destLon = chosen.lon;
+          session.step = 'CONFIRM_DESTINATION';
+          delete session.candidates;
+          userSessions.set(chatId, session);
+
+          const destKeyboard = {
+            inline_keyboard: [
+              [
+                { text: '✅ Sim, é esse destino', callback_data: 'dest_yes' },
+                { text: '🔄 Escolher outro', callback_data: 'dest_retry' }
+              ]
+            ]
+          };
+
+          await editTelegramMessage(
+            chatId,
+            messageId,
+            `🏁 <b>Destino selecionado:</b>\n${chosen.label}\n\nConfirma esse local de <b>destino</b>?`,
+            destKeyboard
+          );
+        }
+
+        return NextResponse.json({ success: true });
+      }
+
+      if (data === 'search_again') {
+        if (!session) {
+          await sendTelegramMessage(chatId, '❌ Sessão expirada. Envie /start para reiniciar.');
+          return NextResponse.json({ success: true });
+        }
+        delete session.candidates;
+        if (session.searchTarget === 'origin') {
+          session.step = 'WAITING_LOCATION';
+          userSessions.set(chatId, session);
+          await editTelegramMessage(
+            chatId,
+            messageId,
+            '🔎 Digite o nome do local de <b>origem</b> (ou envie pelo <b>clipe 📎 → Localização</b>):'
+          );
+        } else {
+          session.step = 'WAITING_DESTINATION';
+          userSessions.set(chatId, session);
+          await editTelegramMessage(
+            chatId,
+            messageId,
+            '🔎 Digite o nome do local de <b>destino</b> (ou envie pelo <b>clipe 📎 → Localização</b>):'
+          );
+        }
+        return NextResponse.json({ success: true });
+      }
+
       if (data === 'origin_yes') {
         if (!session || !session.origin || typeof session.lat !== 'number' || typeof session.lon !== 'number') {
           await sendTelegramMessage(chatId, '❌ Sessão expirada. Envie o comando /start para iniciar.');
@@ -288,16 +437,11 @@ export async function POST(req: Request) {
         await editTelegramMessage(chatId, messageId, `✅ <b>Origem confirmada:</b> ${session.origin}`);
         await askDestinationPrompt(chatId);
       } else if (data === 'origin_retry') {
-        if (!session) {
-          await sendTelegramMessage(chatId, '❌ Sessão expirada. Envie o comando /start para iniciar.');
-          return NextResponse.json({ success: true });
-        }
-
         userSessions.set(chatId, { step: 'WAITING_LOCATION' });
         await editTelegramMessage(
           chatId,
           messageId,
-          '🔄 <b>Origem descartada.</b>\n\nToque no <b>clipe (📎)</b>, selecione <b>Localização</b> e envie o GPS ou local de origem novamente.'
+          '🔄 <b>Origem descartada.</b>\n\nEnvie sua localização pelo <b>clipe (📎)</b> ou <b>digite o local de origem</b> em Patos de Minas.'
         );
       } else if (data === 'dest_yes') {
         if (
@@ -324,12 +468,13 @@ export async function POST(req: Request) {
         delete session.destination;
         delete session.destLat;
         delete session.destLon;
+        delete session.candidates;
         userSessions.set(chatId, session);
 
         await editTelegramMessage(
           chatId,
           messageId,
-          '🔄 <b>Destino descartado.</b>\n\nEnvie novamente o destino clicando no <b>clipe (📎)</b> e selecionando <b>Localização</b>.'
+          '🔄 <b>Destino descartado.</b>\n\n<b>Digite o nome do local/estabelecimento</b> ou envie o pino pelo <b>clipe (📎)</b>.'
         );
       } else if (data === 'confirm_yes') {
         if (!session || !session.origin || !session.destination) {
@@ -404,7 +549,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true });
     }
 
-    // 2. MENSAGENS DE TEXTO OU LOCALIZAÇÃO GPS / DESTINO
+    // 2. MENSAGENS DE TEXTO, VENUE OU LOCALIZAÇÃO GPS
     const message = body.message;
     if (!message) return NextResponse.json({ success: true });
 
@@ -422,12 +567,14 @@ export async function POST(req: Request) {
       await sendTelegramMessage(
         chatId,
         '🚖 <b>Bem-vindo ao XamaCar!</b>\n\n' +
-        'Para solicitar uma corrida, toque no <b>clipe (📎)</b> no canto da tela, selecione <b>Localização</b> e envie o seu GPS atual ou escolha um local/estabelecimento no mapa.'
+        'Para solicitar uma corrida:\n' +
+        '• Toque no <b>clipe (📎) → Localização</b> para enviar seu GPS atual;\n' +
+        '• Ou <b>digite o nome do local/estabelecimento</b> de embarque em Patos de Minas.'
       );
       return NextResponse.json({ success: true });
     }
 
-    // ENVIO OU REENVIO DA ORIGEM (GPS, PINO OU ESTABELECIMENTO/VENUE)
+    // ORIGEM VIA GPS/PINO/VENUE
     if ((location || venue) && (session.step === 'WAITING_LOCATION' || session.step === 'CONFIRM_ORIGIN')) {
       let readableOrigin = '';
       let originLat: number | null = null;
@@ -445,7 +592,7 @@ export async function POST(req: Request) {
       }
 
       if (!readableOrigin || originLat === null || originLon === null) {
-        await sendTelegramMessage(chatId, '⚠️ Não foi possível identificar a origem. Envie novamente pelo clipe (📎) em <b>Localização</b>.');
+        await sendTelegramMessage(chatId, '⚠️ Não foi possível identificar a origem. Tente novamente pelo clipe (📎) ou digite o local.');
         return NextResponse.json({ success: true });
       }
 
@@ -474,26 +621,36 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true });
     }
 
-    // SE ESTIVER AGUARDANDO CONFIRMAÇÃO DE ORIGEM E ENVIAR TEXTO
-    if (session.step === 'CONFIRM_ORIGIN') {
-      const originKeyboard = {
-        inline_keyboard: [
-          [
-            { text: '✅ Sim, é essa origem', callback_data: 'origin_yes' },
-            { text: '🔄 Enviar novamente', callback_data: 'origin_retry' }
-          ]
-        ]
-      };
+    // ORIGEM VIA BUSCA POR TEXTO (ESTABELECIMENTO / ENDEREÇO)
+    if (text && (session.step === 'WAITING_LOCATION' || session.step === 'CONFIRM_ORIGIN')) {
+      const results = await searchPlacesFocused(text);
+      if (results.length === 0) {
+        await sendTelegramMessage(
+          chatId,
+          `⚠️ Nenhum local encontrado para "<b>${text}</b>" em Patos de Minas.\nTente digitar outro nome/referência ou envie pelo <b>clipe (📎) → Localização</b>.`
+        );
+        return NextResponse.json({ success: true });
+      }
+
+      session.candidates = results;
+      session.searchTarget = 'origin';
+      userSessions.set(chatId, session);
+
+      const rows = results.map((item, idx) => [
+        { text: `${idx + 1}. ${item.label}`, callback_data: `pick_${idx}` }
+      ]);
+      rows.push([{ text: '🔎 Digitar outro local', callback_data: 'search_again' }]);
+
       await sendTelegramMessage(
         chatId,
-        `⚠️ Confirme se a origem abaixo está correta ou envie uma nova localização pelo <b>clipe (📎)</b>:\n\n📍 <b>${session.origin || 'Origem'}</b>`,
-        originKeyboard
+        `📍 <b>Locais encontrados em Patos de Minas para "${text}":</b>\nToque na opção desejada para o embarque:`,
+        { inline_keyboard: rows }
       );
       return NextResponse.json({ success: true });
     }
 
-    // ENVIO OU REENVIO DO DESTINO (VIA PINAGEM, LUPA/VENUE OU GPS)
-    if (session.step === 'WAITING_DESTINATION' || session.step === 'CONFIRM_DESTINATION') {
+    // DESTINO VIA GPS/PINO/VENUE
+    if ((location || venue) && (session.step === 'WAITING_DESTINATION' || session.step === 'CONFIRM_DESTINATION')) {
       let destName = '';
       let destLat: number | null = null;
       let destLon: number | null = null;
@@ -507,32 +664,10 @@ export async function POST(req: Request) {
         destName = await getReverseGeocode(location.latitude, location.longitude);
         destLat = location.latitude;
         destLon = location.longitude;
-      } else if (text) {
-        if (session.step === 'CONFIRM_DESTINATION' && session.destination) {
-          const destKeyboard = {
-            inline_keyboard: [
-              [
-                { text: '✅ Sim, é esse destino', callback_data: 'dest_yes' },
-                { text: '🔄 Enviar novamente', callback_data: 'dest_retry' }
-              ]
-            ]
-          };
-          await sendTelegramMessage(
-            chatId,
-            `⚠️ Confirme se o destino abaixo está correto ou envie outro pino/estabelecimento pelo <b>clipe (📎)</b>:\n\n🏁 <b>${session.destination}</b>`,
-            destKeyboard
-          );
-        } else {
-          await sendTelegramMessage(
-            chatId,
-            '⚠️ Por favor, <b>não utilize a barra de mensagem</b>. Envie o destino clicando no clipe (📎) e selecionando <b>Localização (pino no mapa ou local sugerido)</b>.'
-          );
-        }
-        return NextResponse.json({ success: true });
       }
 
       if (!destName || destLat === null || destLon === null) {
-        await sendTelegramMessage(chatId, '⚠️ Destino inválido. Envie o local utilizando o pino do mapa ou local sugerido pelo clipe (📎).');
+        await sendTelegramMessage(chatId, '⚠️ Destino inválido. Envie o pino pelo clipe (📎) ou digite o nome do destino.');
         return NextResponse.json({ success: true });
       }
 
@@ -540,6 +675,7 @@ export async function POST(req: Request) {
       session.destLat = destLat;
       session.destLon = destLon;
       session.step = 'CONFIRM_DESTINATION';
+      delete session.candidates;
       userSessions.set(chatId, session);
 
       const destKeyboard = {
@@ -559,7 +695,35 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true });
     }
 
-    if (session.step === 'WAITING_LOCATION' || session.step === 'IDLE') {
+    // DESTINO VIA BUSCA POR TEXTO (ESTABELECIMENTO / ENDEREÇO FOCADO EM PATOS DE MINAS)
+    if (text && (session.step === 'WAITING_DESTINATION' || session.step === 'CONFIRM_DESTINATION')) {
+      const results = await searchPlacesFocused(text, session.lat, session.lon);
+      if (results.length === 0) {
+        await sendTelegramMessage(
+          chatId,
+          `⚠️ Nenhum local encontrado para "<b>${text}</b>" em Patos de Minas.\nTente digitar outro nome/referência ou envie o pino pelo <b>clipe (📎) → Localização</b>.`
+        );
+        return NextResponse.json({ success: true });
+      }
+
+      session.candidates = results;
+      session.searchTarget = 'destination';
+      userSessions.set(chatId, session);
+
+      const rows = results.map((item, idx) => [
+        { text: `${idx + 1}. ${item.label}`, callback_data: `pick_${idx}` }
+      ]);
+      rows.push([{ text: '🔎 Digitar outro local', callback_data: 'search_again' }]);
+
+      await sendTelegramMessage(
+        chatId,
+        `🏁 <b>Locais encontrados em Patos de Minas para "${text}":</b>\nToque no destino desejado:`,
+        { inline_keyboard: rows }
+      );
+      return NextResponse.json({ success: true });
+    }
+
+    if (session.step === 'IDLE') {
       await sendTelegramMessage(chatId, '⚠️ Envie o comando /start para iniciar uma nova solicitação de corrida.');
     }
 
