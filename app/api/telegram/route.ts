@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+﻿import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://fqsgiqzeaelzvwjattnz.supabase.co';
@@ -7,7 +7,19 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 
-const userSessions = new Map<number, { step: string; origin?: string; destination?: string; lat?: number; lon?: number; fare?: number; distance?: number }>();
+type SessionData = {
+  step: string;
+  origin?: string;
+  destination?: string;
+  lat?: number;
+  lon?: number;
+  destLat?: number;
+  destLon?: number;
+  fare?: number;
+  distance?: number;
+};
+
+const userSessions = new Map<number, SessionData>();
 
 async function sendTelegramMessage(chatId: number | string, text: string, replyMarkup?: any) {
   if (!TELEGRAM_BOT_TOKEN || !chatId) return;
@@ -65,11 +77,72 @@ async function getReverseGeocode(lat: number, lon: number): Promise<string> {
   return `Localização (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
 }
 
+async function askDestinationPrompt(chatId: number | string) {
+  await sendTelegramMessage(
+    chatId,
+    `🏁 <b>Agora defina o destino:</b>\n` +
+    `• Clique no <b>clipe (📎)</b>, selecione <b>Localização</b> e coloque o pino no local de destino desejado;\n` +
+    `• Ou utilize a lupa do mapa / sugestões de referência.\n\n` +
+    `⚠️ <i>Não utilize a barra de mensagem para digitar endereços.</i>`
+  );
+}
+
+async function presentFareSummary(chatId: number | string, session: SessionData) {
+  let distanceKm = 3.0;
+  if (
+    typeof session.lat === 'number' &&
+    typeof session.lon === 'number' &&
+    typeof session.destLat === 'number' &&
+    typeof session.destLon === 'number'
+  ) {
+    try {
+      const osrmRes = await fetch(
+        `https://router.project-osrm.org/route/v1/driving/${session.lon},${session.lat};${session.destLon},${session.destLat}?overview=false`
+      );
+      const osrmData = await osrmRes.json();
+      if (osrmData.routes && osrmData.routes.length > 0) {
+        distanceKm = osrmData.routes[0].distance / 1000;
+      }
+    } catch (err) {
+      console.error('Erro OSRM:', err);
+    }
+  }
+
+  // Regra oficial de Patos de Minas: max(11.49, (KM + 2.0) * 2.32)
+  let calculatedFare = (distanceKm + 2.0) * 2.32;
+  if (calculatedFare < 11.49) calculatedFare = 11.49;
+
+  session.fare = Number(calculatedFare.toFixed(2));
+  session.distance = Number(distanceKm.toFixed(2));
+  session.step = 'CONFIRMATION';
+  userSessions.set(Number(chatId), session);
+
+  const confirmationKeyboard = {
+    inline_keyboard: [
+      [
+        { text: '✅ Sim', callback_data: 'confirm_yes' },
+        { text: '❌ Não', callback_data: 'confirm_no' }
+      ]
+    ]
+  };
+
+  await sendTelegramMessage(
+    chatId,
+    `📋 <b>Resumo da Corrida:</b>\n\n` +
+    `📍 <b>Origem:</b> ${session.origin}\n` +
+    `🏁 <b>Destino:</b> ${session.destination}\n` +
+    `📏 <b>Distância:</b> ${session.distance} km\n` +
+    `💰 <b>Valor Estimado:</b> R$ ${session.fare.toFixed(2)}\n\n` +
+    `Deseja confirmar a solicitação?`,
+    confirmationKeyboard
+  );
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
 
-    // 1. CLIQUE NOS BOTÕES (SIM / NÃO / CANCELAR / AVALIAÇÃO)
+    // 1. CLIQUE NOS BOTÕES
     if (body.callback_query) {
       const callbackQuery = body.callback_query;
       const chatId = callbackQuery.message.chat.id;
@@ -84,7 +157,63 @@ export async function POST(req: Request) {
 
       const session = userSessions.get(chatId);
 
-      if (data === 'confirm_yes') {
+      if (data === 'origin_yes') {
+        if (!session || !session.origin || typeof session.lat !== 'number' || typeof session.lon !== 'number') {
+          await sendTelegramMessage(chatId, '❌ Sessão expirada. Envie o comando /start para iniciar.');
+          userSessions.delete(chatId);
+          return NextResponse.json({ success: true });
+        }
+
+        session.step = 'WAITING_DESTINATION';
+        userSessions.set(chatId, session);
+
+        await editTelegramMessage(chatId, messageId, `✅ <b>Origem confirmada:</b> ${session.origin}`);
+        await askDestinationPrompt(chatId);
+      } else if (data === 'origin_retry') {
+        if (!session) {
+          await sendTelegramMessage(chatId, '❌ Sessão expirada. Envie o comando /start para iniciar.');
+          return NextResponse.json({ success: true });
+        }
+
+        userSessions.set(chatId, { step: 'WAITING_LOCATION' });
+        await editTelegramMessage(
+          chatId,
+          messageId,
+          '🔄 <b>Origem descartada.</b>\n\nToque no <b>clipe (📎)</b>, selecione <b>Localização</b> e envie o GPS de origem novamente.'
+        );
+      } else if (data === 'dest_yes') {
+        if (
+          !session ||
+          !session.origin ||
+          !session.destination ||
+          typeof session.destLat !== 'number' ||
+          typeof session.destLon !== 'number'
+        ) {
+          await sendTelegramMessage(chatId, '❌ Sessão expirada. Envie o comando /start para iniciar.');
+          userSessions.delete(chatId);
+          return NextResponse.json({ success: true });
+        }
+
+        await editTelegramMessage(chatId, messageId, `✅ <b>Destino confirmado:</b> ${session.destination}`);
+        await presentFareSummary(chatId, session);
+      } else if (data === 'dest_retry') {
+        if (!session || !session.origin) {
+          await sendTelegramMessage(chatId, '❌ Sessão expirada. Envie o comando /start para iniciar.');
+          return NextResponse.json({ success: true });
+        }
+
+        session.step = 'WAITING_DESTINATION';
+        delete session.destination;
+        delete session.destLat;
+        delete session.destLon;
+        userSessions.set(chatId, session);
+
+        await editTelegramMessage(
+          chatId,
+          messageId,
+          '🔄 <b>Destino descartado.</b>\n\nEnvie novamente o destino clicando no <b>clipe (📎)</b> e selecionando <b>Localização</b>.'
+        );
+      } else if (data === 'confirm_yes') {
         if (!session || !session.origin || !session.destination) {
           await sendTelegramMessage(chatId, '❌ Sessão expirada. Envie o comando /start para iniciar.');
           userSessions.delete(chatId);
@@ -101,7 +230,7 @@ export async function POST(req: Request) {
         const payload = {
           passenger_name: passengerName,
           passenger_phone: String(chatId),
-          passenger_chat_id: String(chatId), // Garantido para o envio do aviso de expiração
+          passenger_chat_id: String(chatId),
           origin_address: String(session.origin),
           destination_address: String(session.destination),
           origin_lat: safeLat,
@@ -111,7 +240,7 @@ export async function POST(req: Request) {
           status: 'PENDING'
         };
 
-        const { data: tripData, error: tripError } = await supabase
+        const { error: tripError } = await supabase
           .from('trips')
           .insert([payload])
           .select();
@@ -120,7 +249,9 @@ export async function POST(req: Request) {
           console.error('Erro de inserção Supabase:', tripError);
           await sendTelegramMessage(chatId, '❌ Ocorreu um erro ao registrar a sua corrida. Tente novamente.');
         } else {
-          await editTelegramMessage(chatId, messageId,
+          await editTelegramMessage(
+            chatId,
+            messageId,
             `✅ <b>Solicitação feita com sucesso!</b>\n\n` +
             `📍 <b>Origem:</b> ${session.origin}\n` +
             `🏁 <b>Destino:</b> ${session.destination}\n` +
@@ -143,9 +274,10 @@ export async function POST(req: Request) {
         const tripId = parts[1];
         const rating = parts[2];
         await supabase.from('trips').update({ passenger_rating: Number(rating) }).eq('id', tripId);
-        
-        // SLOGAN OFICIAL AO TÉRMINO DA AVALIAÇÃO
-        await editTelegramMessage(chatId, messageId, 
+
+        await editTelegramMessage(
+          chatId,
+          messageId,
           `⭐ <b>Obrigado!</b> Sua avaliação de ${rating} estrelas foi registrada.\n\n` +
           `🌟 <b>Precisou deslocar? XamaCar!</b>`
         );
@@ -168,37 +300,63 @@ export async function POST(req: Request) {
     // COMANDO /start
     if (text === '/start') {
       userSessions.set(chatId, { step: 'WAITING_LOCATION' });
-      
-      await sendTelegramMessage(chatId, 
+
+      await sendTelegramMessage(
+        chatId,
         '🚖 <b>Bem-vindo ao XamaCar!</b>\n\n' +
         'Para solicitar uma corrida, toque no <b>clipe (📎)</b> no canto da tela, selecione <b>Localização</b> e envie o seu GPS atual.'
       );
       return NextResponse.json({ success: true });
     }
 
-    // ENVIO DA LOCALIZAÇÃO GPS DE ORIGEM
-    if (location && session.step !== 'WAITING_DESTINATION') {
+    // ENVIO OU REENVIO DA LOCALIZAÇÃO GPS DE ORIGEM (só avança após confirmação)
+    if (location && (session.step === 'WAITING_LOCATION' || session.step === 'CONFIRM_ORIGIN')) {
       const readableOrigin = await getReverseGeocode(location.latitude, location.longitude);
       session = {
-        step: 'WAITING_DESTINATION',
+        step: 'CONFIRM_ORIGIN',
         lat: location.latitude,
         lon: location.longitude,
         origin: readableOrigin
       };
       userSessions.set(chatId, session);
-      
-      await sendTelegramMessage(chatId, 
-        `📍 <b>Origem definida:</b> ${readableOrigin}\n\n` +
-        `🏁 <b>Agora defina o destino:</b>\n` +
-        `• Clique no <b>clipe (📎)</b>, selecione <b>Localização</b> e coloque o pino no local de destino desejado;\n` +
-        `• Ou utilize a lupa do mapa / sugestões de referência.\n\n` +
-        `⚠️ <i>Não utilize a barra de mensagem para digitar endereços.</i>`
+
+      const originKeyboard = {
+        inline_keyboard: [
+          [
+            { text: '✅ Sim, é essa origem', callback_data: 'origin_yes' },
+            { text: '🔄 Enviar novamente', callback_data: 'origin_retry' }
+          ]
+        ]
+      };
+
+      await sendTelegramMessage(
+        chatId,
+        `📍 <b>Origem identificada:</b>\n${readableOrigin}\n\nEssa é realmente a localização de <b>origem</b> pretendida?`,
+        originKeyboard
       );
       return NextResponse.json({ success: true });
     }
 
-    // ENVIO DO DESTINO (VIA PINAGEM OU VENUE)
-    if (session.step === 'WAITING_DESTINATION') {
+    // SE ESTIVER AGUARDANDO CONFIRMAÇÃO DE ORIGEM E ENVIAR TEXTO
+    if (session.step === 'CONFIRM_ORIGIN') {
+      const originKeyboard = {
+        inline_keyboard: [
+          [
+            { text: '✅ Sim, é essa origem', callback_data: 'origin_yes' },
+            { text: '🔄 Enviar novamente', callback_data: 'origin_retry' }
+          ]
+        ]
+      };
+      await sendTelegramMessage(
+        chatId,
+        `⚠️ Confirme se a origem abaixo está correta ou envie uma nova localização pelo <b>clipe (📎)</b>:\n\n📍 <b>${session.origin || 'Origem'}</b>`,
+        originKeyboard
+      );
+      return NextResponse.json({ success: true });
+    }
+
+    // ENVIO OU REENVIO DO DESTINO (só calcula tarifa e avança após confirmação)
+    if (session.step === 'WAITING_DESTINATION' || session.step === 'CONFIRM_DESTINATION') {
       let destName = '';
       let destLat: number | null = null;
       let destLon: number | null = null;
@@ -212,7 +370,26 @@ export async function POST(req: Request) {
         destLat = venue.location.latitude;
         destLon = venue.location.longitude;
       } else if (text) {
-        await sendTelegramMessage(chatId, '⚠️ Por favor, <b>não utilize a barra de mensagem</b>. Envie o destino clicando no clipe (📎) e selecionando <b>Localização (pino no mapa)</b>.');
+        if (session.step === 'CONFIRM_DESTINATION' && session.destination) {
+          const destKeyboard = {
+            inline_keyboard: [
+              [
+                { text: '✅ Sim, é esse destino', callback_data: 'dest_yes' },
+                { text: '🔄 Enviar novamente', callback_data: 'dest_retry' }
+              ]
+            ]
+          };
+          await sendTelegramMessage(
+            chatId,
+            `⚠️ Confirme se o destino abaixo está correto ou envie outro pino pelo <b>clipe (📎)</b>:\n\n🏁 <b>${session.destination}</b>`,
+            destKeyboard
+          );
+        } else {
+          await sendTelegramMessage(
+            chatId,
+            '⚠️ Por favor, <b>não utilize a barra de mensagem</b>. Envie o destino clicando no clipe (📎) e selecionando <b>Localização (pino no mapa)</b>.'
+          );
+        }
         return NextResponse.json({ success: true });
       }
 
@@ -221,46 +398,25 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: true });
       }
 
-      let distanceKm = 3.0;
-      if (session.lat && session.lon && destLat !== null && destLon !== null) {
-        try {
-          const osrmRes = await fetch(`https://router.project-osrm.org/route/v1/driving/${session.lon},${session.lat};${destLon},${destLat}?overview=false`);
-          const osrmData = await osrmRes.json();
-          if (osrmData.routes && osrmData.routes.length > 0) {
-            distanceKm = osrmData.routes[0].distance / 1000;
-          }
-        } catch (err) {
-          console.error('Erro OSRM:', err);
-        }
-      }
-
-      // Regra oficial de Patos de Minas: max(11.49, (KM + 2.0) * 2.32)
-      let calculatedFare = (distanceKm + 2.0) * 2.32;
-      if (calculatedFare < 11.49) calculatedFare = 11.49;
-
       session.destination = destName;
-      session.fare = Number(calculatedFare.toFixed(2));
-      session.distance = Number(distanceKm.toFixed(2));
-      session.step = 'CONFIRMATION';
+      session.destLat = destLat;
+      session.destLon = destLon;
+      session.step = 'CONFIRM_DESTINATION';
       userSessions.set(chatId, session);
 
-      const confirmationKeyboard = {
+      const destKeyboard = {
         inline_keyboard: [
           [
-            { text: '✅ Sim', callback_data: 'confirm_yes' },
-            { text: '❌ Não', callback_data: 'confirm_no' }
+            { text: '✅ Sim, é esse destino', callback_data: 'dest_yes' },
+            { text: '🔄 Enviar novamente', callback_data: 'dest_retry' }
           ]
         ]
       };
 
-      await sendTelegramMessage(chatId,
-        `📋 <b>Resumo da Corrida:</b>\n\n` +
-        `📍 <b>Origem:</b> ${session.origin}\n` +
-        `🏁 <b>Destino:</b> ${session.destination}\n` +
-        `📏 <b>Distância:</b> ${session.distance} km\n` +
-        `💰 <b>Valor Estimado:</b> R$ ${session.fare.toFixed(2)}\n\n` +
-        `Deseja confirmar a solicitação?`,
-        confirmationKeyboard
+      await sendTelegramMessage(
+        chatId,
+        `🏁 <b>Destino identificado:</b>\n${destName}\n\nEsse é realmente o local de <b>destino</b> pretendido?`,
+        destKeyboard
       );
       return NextResponse.json({ success: true });
     }
