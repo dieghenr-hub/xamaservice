@@ -250,12 +250,28 @@ export default function HybridDriverPage() {
   }, [isTimerRunning, timerSeconds]);
 
   useEffect(() => {
+    if (!activeTrip) return;
+    if (typeof activeTrip.frozen_pickup_km === 'number') {
+      setPickupDistanceKm(activeTrip.frozen_pickup_km);
+      return;
+    }
     if (driverLocation && activeTrip?.origin_lat && activeTrip?.origin_lon) {
       fetch(`https://router.project-osrm.org/route/v1/driving/${driverLocation.lon},${driverLocation.lat};${activeTrip.origin_lon},${activeTrip.origin_lat}?overview=false`)
         .then(res => res.json())
         .then(data => {
           if (data.routes && data.routes.length > 0) {
-            setPickupDistanceKm(data.routes[0].distance / 1000);
+            const initialPickupKm = data.routes[0].distance / 1000;
+            const mainKm = Number(activeTrip.distance_km || 3.0);
+            const fare = Number(activeTrip.fare_amount || 11.49);
+            const totKm = mainKm + initialPickupKm;
+            const frozenValPerKm = totKm > 0 ? fare / totKm : 2.32;
+
+            setPickupDistanceKm(initialPickupKm);
+            setActiveTrip((prev: any) =>
+              prev && prev.id === activeTrip.id && typeof prev.frozen_pickup_km !== 'number'
+                ? { ...prev, frozen_pickup_km: initialPickupKm, frozen_value_per_km: frozenValPerKm }
+                : prev
+            );
           }
         })
         .catch(err => console.error(err));
@@ -377,7 +393,22 @@ export default function HybridDriverPage() {
       .maybeSingle();
 
     if (updatedTrip) {
-      setActiveTrip({ ...updatedTrip, step_state: 'ACCEPTED' });
+      const mainKmAtAccept = Number(updatedTrip.distance_km || 3.0);
+      const pickupKmAtAccept =
+        driverLocation && updatedTrip.origin_lat && updatedTrip.origin_lon
+          ? getDistanceKm(driverLocation.lat, driverLocation.lon, updatedTrip.origin_lat, updatedTrip.origin_lon)
+          : 1.7;
+      const totKmAtAccept = mainKmAtAccept + pickupKmAtAccept;
+      const fareAtAccept = Number(updatedTrip.fare_amount || 11.49);
+      const valPerKmAtAccept = totKmAtAccept > 0 ? fareAtAccept / totKmAtAccept : 2.0;
+
+      setPickupDistanceKm(pickupKmAtAccept);
+      setActiveTrip({
+        ...updatedTrip,
+        step_state: 'ACCEPTED',
+        frozen_pickup_km: pickupKmAtAccept,
+        frozen_value_per_km: valPerKmAtAccept
+      });
       setPendingTrips([]);
 
       try {
@@ -1024,10 +1055,15 @@ export default function HybridDriverPage() {
   }
 
   const activeMainKm = Number(activeTrip?.distance_km || 3.0);
-  const activePickupKm = Number(pickupDistanceKm || 1.7);
+  const activePickupKm = Number(
+    typeof activeTrip?.frozen_pickup_km === 'number' ? activeTrip.frozen_pickup_km : (pickupDistanceKm || 1.7)
+  );
   const activeTotalKm = activeMainKm + activePickupKm;
   const activeFare = Number(activeTrip?.fare_amount || 11.49);
-  const activeValuePerKm = activeTotalKm > 0 ? activeFare / activeTotalKm : 2.32;
+  const activeValuePerKm =
+    typeof activeTrip?.frozen_value_per_km === 'number'
+      ? activeTrip.frozen_value_per_km
+      : (activeTotalKm > 0 ? activeFare / activeTotalKm : 2.32);
 
   return (
     <main className="min-h-screen bg-gray-100 pb-12">
