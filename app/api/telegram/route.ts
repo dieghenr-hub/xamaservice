@@ -58,12 +58,114 @@ async function editTelegramMessage(chatId: number | string, messageId: number, t
   }
 }
 
-async function getReverseGeocode(lat: number, lon: number): Promise<string> {
+function getMetersDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const dLat = (lat2 - lat1) * (Math.PI / 180);
+  const dLon = (lon2 - lon1) * (Math.PI / 180);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * (Math.PI / 180)) *
+      Math.cos(lat2 * (Math.PI / 180)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+async function findNearbyPlaceName(lat: number, lon: number): Promise<string | null> {
   try {
-    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1`, {
+    const delta = 0.0018; // ~200m de raio ao redor do pino
+    const viewbox = `${lon - delta},${lat + delta},${lon + delta},${lat - delta}`;
+    const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&extratags=1&limit=8&bounded=1&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent('bar restaurante supermercado hospital clinica igreja parque teatro empresa')}`;
+    const res = await fetch(url, {
       headers: { 'User-Agent': 'XamaCarApp/1.0' }
     });
+    const results = await res.json();
+    if (!Array.isArray(results) || results.length === 0) return null;
+
+    let bestLabel: string | null = null;
+    let bestScore = Infinity;
+
+    for (const item of results) {
+      const itemLat = Number(item.lat);
+      const itemLon = Number(item.lon);
+      if (isNaN(itemLat) || isNaN(itemLon)) continue;
+
+      const distMeters = getMetersDistance(lat, lon, itemLat, itemLon);
+      if (distMeters > 220) continue;
+
+      const rawName = (item.name || '').trim();
+      const displayParts = (item.display_name || '').split(',');
+      const candidateName = rawName || (displayParts[0] || '').trim();
+      if (!candidateName || /^\d+$/.test(candidateName)) continue;
+
+      const cls = String(item.class || '').toLowerCase();
+      const type = String(item.type || '').toLowerCase();
+      const isPoi =
+        ['amenity', 'shop', 'tourism', 'leisure', 'healthcare', 'place_of_worship'].includes(cls) ||
+        ['hospital', 'clinic', 'doctors', 'pharmacy', 'supermarket', 'convenience', 'restaurant', 'cafe', 'bar', 'pub', 'theatre', 'place_of_worship', 'park', 'playground', 'mall', 'bank', 'school', 'university'].includes(type);
+
+      const penalty = isPoi ? 0 : 80;
+      const score = distMeters + penalty;
+
+      if (score < bestScore) {
+        bestScore = score;
+        const addr = item.address || {};
+        const streetOrSuburb = addr.road || addr.suburb || addr.neighbourhood || (displayParts[1] || '').trim();
+        bestLabel = streetOrSuburb && !candidateName.toLowerCase().includes(String(streetOrSuburb).toLowerCase())
+          ? `${candidateName} (${streetOrSuburb})`
+          : candidateName;
+      }
+    }
+
+    return bestLabel;
+  } catch (e) {
+    console.error('Erro na busca de estabelecimentos próximos:', e);
+    return null;
+  }
+}
+
+async function getReverseGeocode(lat: number, lon: number): Promise<string> {
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1&namedetails=1&extratags=1`,
+      {
+        headers: { 'User-Agent': 'XamaCarApp/1.0' }
+      }
+    );
     const data = await res.json();
+    const addr = data?.address || {};
+    const road = addr.road || addr.pedestrian || addr.footway || addr.path || '';
+    const houseNumber = addr.house_number || '';
+    const suburb = addr.suburb || addr.neighbourhood || addr.quarter || '';
+    const streetWithNumber = road ? (houseNumber ? `${road}, ${houseNumber}` : road) : '';
+
+    const directPoi =
+      addr.amenity ||
+      addr.shop ||
+      addr.tourism ||
+      addr.leisure ||
+      addr.healthcare ||
+      addr.building ||
+      addr.office ||
+      (data?.namedetails?.name && !road ? data.namedetails.name : '');
+
+    if (directPoi && String(directPoi).trim()) {
+      const poiClean = String(directPoi).trim();
+      const detail = streetWithNumber || suburb;
+      return detail && !poiClean.toLowerCase().includes(String(detail).toLowerCase())
+        ? `${poiClean} — ${detail}`
+        : poiClean;
+    }
+
+    const nearbyPlace = await findNearbyPlaceName(lat, lon);
+    if (nearbyPlace) {
+      return streetWithNumber ? `${nearbyPlace} • ${streetWithNumber}` : nearbyPlace;
+    }
+
+    if (streetWithNumber) {
+      return suburb ? `${streetWithNumber}, ${suburb}` : streetWithNumber;
+    }
+
     if (data && data.display_name) {
       const parts = data.display_name.split(',');
       if (parts.length >= 2) {
@@ -77,11 +179,27 @@ async function getReverseGeocode(lat: number, lon: number): Promise<string> {
   return `Localização (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
 }
 
+function formatVenueLocation(venue: any): { name: string; lat: number | null; lon: number | null } {
+  const title = (venue?.title || '').trim();
+  const address = (venue?.address || '').trim();
+  const lat = typeof venue?.location?.latitude === 'number' ? venue.location.latitude : null;
+  const lon = typeof venue?.location?.longitude === 'number' ? venue.location.longitude : null;
+
+  let formatted = title;
+  if (title && address && !title.toLowerCase().includes(address.toLowerCase())) {
+    formatted = `${title} — ${address}`;
+  } else if (!formatted && address) {
+    formatted = address;
+  }
+
+  return { name: formatted, lat, lon };
+}
+
 async function askDestinationPrompt(chatId: number | string) {
   await sendTelegramMessage(
     chatId,
     `🏁 <b>Agora defina o destino:</b>\n` +
-    `• Clique no <b>clipe (📎)</b>, selecione <b>Localização</b> e coloque o pino no local de destino desejado;\n` +
+    `• Clique no <b>clipe (📎)</b>, selecione <b>Localização</b> e coloque o pino no local de destino desejado (ou escolha um estabelecimento/ponto de referência no mapa);\n` +
     `• Ou utilize a lupa do mapa / sugestões de referência.\n\n` +
     `⚠️ <i>Não utilize a barra de mensagem para digitar endereços.</i>`
   );
@@ -179,7 +297,7 @@ export async function POST(req: Request) {
         await editTelegramMessage(
           chatId,
           messageId,
-          '🔄 <b>Origem descartada.</b>\n\nToque no <b>clipe (📎)</b>, selecione <b>Localização</b> e envie o GPS de origem novamente.'
+          '🔄 <b>Origem descartada.</b>\n\nToque no <b>clipe (📎)</b>, selecione <b>Localização</b> e envie o GPS ou local de origem novamente.'
         );
       } else if (data === 'dest_yes') {
         if (
@@ -304,18 +422,37 @@ export async function POST(req: Request) {
       await sendTelegramMessage(
         chatId,
         '🚖 <b>Bem-vindo ao XamaCar!</b>\n\n' +
-        'Para solicitar uma corrida, toque no <b>clipe (📎)</b> no canto da tela, selecione <b>Localização</b> e envie o seu GPS atual.'
+        'Para solicitar uma corrida, toque no <b>clipe (📎)</b> no canto da tela, selecione <b>Localização</b> e envie o seu GPS atual ou escolha um local/estabelecimento no mapa.'
       );
       return NextResponse.json({ success: true });
     }
 
-    // ENVIO OU REENVIO DA LOCALIZAÇÃO GPS DE ORIGEM (só avança após confirmação)
-    if (location && (session.step === 'WAITING_LOCATION' || session.step === 'CONFIRM_ORIGIN')) {
-      const readableOrigin = await getReverseGeocode(location.latitude, location.longitude);
+    // ENVIO OU REENVIO DA ORIGEM (GPS, PINO OU ESTABELECIMENTO/VENUE)
+    if ((location || venue) && (session.step === 'WAITING_LOCATION' || session.step === 'CONFIRM_ORIGIN')) {
+      let readableOrigin = '';
+      let originLat: number | null = null;
+      let originLon: number | null = null;
+
+      if (venue) {
+        const parsedVenue = formatVenueLocation(venue);
+        readableOrigin = parsedVenue.name;
+        originLat = parsedVenue.lat;
+        originLon = parsedVenue.lon;
+      } else if (location) {
+        readableOrigin = await getReverseGeocode(location.latitude, location.longitude);
+        originLat = location.latitude;
+        originLon = location.longitude;
+      }
+
+      if (!readableOrigin || originLat === null || originLon === null) {
+        await sendTelegramMessage(chatId, '⚠️ Não foi possível identificar a origem. Envie novamente pelo clipe (📎) em <b>Localização</b>.');
+        return NextResponse.json({ success: true });
+      }
+
       session = {
         step: 'CONFIRM_ORIGIN',
-        lat: location.latitude,
-        lon: location.longitude,
+        lat: originLat,
+        lon: originLon,
         origin: readableOrigin
       };
       userSessions.set(chatId, session);
@@ -355,20 +492,21 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true });
     }
 
-    // ENVIO OU REENVIO DO DESTINO (só calcula tarifa e avança após confirmação)
+    // ENVIO OU REENVIO DO DESTINO (VIA PINAGEM, LUPA/VENUE OU GPS)
     if (session.step === 'WAITING_DESTINATION' || session.step === 'CONFIRM_DESTINATION') {
       let destName = '';
       let destLat: number | null = null;
       let destLon: number | null = null;
 
-      if (location) {
+      if (venue) {
+        const parsedVenue = formatVenueLocation(venue);
+        destName = parsedVenue.name;
+        destLat = parsedVenue.lat;
+        destLon = parsedVenue.lon;
+      } else if (location) {
         destName = await getReverseGeocode(location.latitude, location.longitude);
         destLat = location.latitude;
         destLon = location.longitude;
-      } else if (venue) {
-        destName = venue.title;
-        destLat = venue.location.latitude;
-        destLon = venue.location.longitude;
       } else if (text) {
         if (session.step === 'CONFIRM_DESTINATION' && session.destination) {
           const destKeyboard = {
@@ -381,20 +519,20 @@ export async function POST(req: Request) {
           };
           await sendTelegramMessage(
             chatId,
-            `⚠️ Confirme se o destino abaixo está correto ou envie outro pino pelo <b>clipe (📎)</b>:\n\n🏁 <b>${session.destination}</b>`,
+            `⚠️ Confirme se o destino abaixo está correto ou envie outro pino/estabelecimento pelo <b>clipe (📎)</b>:\n\n🏁 <b>${session.destination}</b>`,
             destKeyboard
           );
         } else {
           await sendTelegramMessage(
             chatId,
-            '⚠️ Por favor, <b>não utilize a barra de mensagem</b>. Envie o destino clicando no clipe (📎) e selecionando <b>Localização (pino no mapa)</b>.'
+            '⚠️ Por favor, <b>não utilize a barra de mensagem</b>. Envie o destino clicando no clipe (📎) e selecionando <b>Localização (pino no mapa ou local sugerido)</b>.'
           );
         }
         return NextResponse.json({ success: true });
       }
 
       if (!destName || destLat === null || destLon === null) {
-        await sendTelegramMessage(chatId, '⚠️ Destino inválido. Envie o local utilizando o pino do mapa pelo clipe (📎).');
+        await sendTelegramMessage(chatId, '⚠️ Destino inválido. Envie o local utilizando o pino do mapa ou local sugerido pelo clipe (📎).');
         return NextResponse.json({ success: true });
       }
 
