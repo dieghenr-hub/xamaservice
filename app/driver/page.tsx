@@ -28,7 +28,7 @@ export default function HybridDriverPage() {
 
   const [crmTab, setCrmTab] = useState<'dashboard' | 'drivers' | 'trips' | 'settings'>('dashboard');
   const [driverFilterTab, setDriverFilterTab] = useState<'all' | 'online' | 'offline' | 'pending' | 'blocked'>('all');
-  const [driverViewTab, setDriverViewTab] = useState<'praça' | 'reports'>('praça');
+  const [driverViewTab, setDriverViewTab] = useState<'praca' | 'reports'>('praca');
   const [driverReportPeriod, setDriverReportPeriod] = useState<'day' | 'week' | 'month' | 'year' | 'all'>('day');
   const [driverCompletedTrips, setDriverCompletedTrips] = useState<any[]>([]);
   const [crmPeriodFilter, setCrmPeriodFilter] = useState<'day' | 'week' | 'month' | 'year' | 'all'>('all');
@@ -1340,13 +1340,13 @@ export default function HybridDriverPage() {
                     <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-2xl">
                       <p className="text-[10px] font-bold text-emerald-800 uppercase">Ganhos Brutos</p>
                       <p className="text-base font-black text-emerald-700 mt-1">
-                        {hideFinancials ? 'R$ ••••••' : R$ }
+                        {hideFinancials ? '******' : `R$ ${gross.toFixed(2)}`}
                       </p>
                     </div>
                     <div className="bg-indigo-50 border border-indigo-200 p-3.5 rounded-2xl">
                       <p className="text-[10px] font-bold text-indigo-800 uppercase">Líquido Est. (90%)</p>
                       <p className="text-base font-black text-indigo-700 mt-1">
-                        {hideFinancials ? 'R$ ••••••' : R$ }
+                        {hideFinancials ? '******' : `R$ ${netEst.toFixed(2)}`}
                       </p>
                     </div>
                     <div className="bg-blue-50 border border-blue-200 p-3.5 rounded-2xl">
