@@ -1278,6 +1278,110 @@ export default function HybridDriverPage() {
       </header>
 
       <div className="max-w-2xl mx-auto p-4 space-y-6">
+        <div className="flex space-x-2 bg-white p-1.5 rounded-2xl shadow-sm border border-gray-200">
+          <button
+            type="button"
+            onClick={() => setDriverViewTab('praca')}
+            className={lex-1 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all }
+          >
+            🚖 Praça & Corrida
+          </button>
+          <button
+            type="button"
+            onClick={() => { setDriverViewTab('reports'); fetchDriverHistory(); }}
+            className={lex-1 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all }
+          >
+            📊 Meus Ganhos & Histórico
+          </button>
+        </div>
+
+        {driverViewTab === 'reports' && (
+          <section className="bg-white rounded-3xl shadow-lg p-6 border border-gray-200 space-y-5">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b pb-3 gap-2">
+              <div>
+                <h2 className="text-lg font-black text-gray-800">📊 Meus Ganhos & Corridas</h2>
+                <p className="text-xs text-gray-500">Resumo diário, semanal, mensal e anual exclusivo de {user?.name || 'Motorista'}</p>
+              </div>
+              <button
+                type="button"
+                onClick={fetchDriverHistory}
+                className="bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer"
+              >
+                🔄 Atualizar
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 bg-gray-100 p-1.5 rounded-2xl">
+              {[
+                { key: 'day', label: 'Hoje' },
+                { key: 'week', label: 'Semanal' },
+                { key: 'month', label: 'Mensal' },
+                { key: 'year', label: 'Anual' },
+                { key: 'all', label: 'Todas' }
+              ].map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setDriverReportPeriod(item.key as any)}
+                  className={lex-1 py-2 px-3 rounded-xl text-xs font-extrabold cursor-pointer transition-all }
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {(() => {
+              const filtered = driverCompletedTrips.filter((t: any) => isWithinPeriod(t.created_at, driverReportPeriod));
+              const gross = filtered.reduce((acc: number, t: any) => acc + (Number(t.fare_amount) || 0), 0);
+              const netEst = gross * 0.9;
+              return (
+                <>
+                  <div className="grid grid-cols-3 gap-3 text-center">
+                    <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-2xl">
+                      <p className="text-[10px] font-bold text-emerald-800 uppercase">Ganhos Brutos</p>
+                      <p className="text-base font-black text-emerald-700 mt-1">
+                        {hideFinancials ? 'R$ ••••••' : R$ }
+                      </p>
+                    </div>
+                    <div className="bg-indigo-50 border border-indigo-200 p-3.5 rounded-2xl">
+                      <p className="text-[10px] font-bold text-indigo-800 uppercase">Líquido Est. (90%)</p>
+                      <p className="text-base font-black text-indigo-700 mt-1">
+                        {hideFinancials ? 'R$ ••••••' : R$ }
+                      </p>
+                    </div>
+                    <div className="bg-blue-50 border border-blue-200 p-3.5 rounded-2xl">
+                      <p className="text-[10px] font-bold text-blue-800 uppercase">Corridas</p>
+                      <p className="text-base font-black text-blue-700 mt-1">{filtered.length}</p>
+                    </div>
+                  </div>
+
+                  {filtered.length === 0 ? (
+                    <p className="text-center text-xs text-gray-500 py-6">Nenhuma corrida concluída neste período.</p>
+                  ) : (
+                    <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                      {filtered.map((trip: any) => (
+                        <div key={trip.id} className="p-3.5 rounded-2xl border bg-gray-50/70 flex justify-between items-center gap-3 text-xs">
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="font-bold text-gray-800 truncate">
+                              {trip.passenger_name || 'Passageiro'} • <span className="text-gray-400 font-normal">{trip.created_at ? new Date(trip.created_at).toLocaleString('pt-BR') : ''}</span>
+                            </p>
+                            <p className="text-gray-600 truncate">📍 {trip.origin_address}</p>
+                            <p className="text-gray-600 truncate">🏁 {trip.destination_address}</p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-black text-emerald-600 text-sm">R$ {Number(trip.fare_amount || 0).toFixed(2)}</p>
+                            <p className="text-[10px] text-gray-400">{Number(trip.distance_km || 0).toFixed(1)} km</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </section>
+        )}
+
         <section className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex justify-between items-center">
           <div>
             <p className="text-xs font-bold text-gray-700">📍 Raio Máximo de Chamadas</p>
