@@ -1323,7 +1323,7 @@ export default function HybridDriverPage() {
                   key={item.key}
                   type="button"
                   onClick={() => setDriverReportPeriod(item.key as any)}
-                  className={lex-1 py-2 px-3 rounded-xl text-xs font-extrabold cursor-pointer transition-all }
+                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-extrabold cursor-pointer transition-all ${driverReportPeriod === item.key ? 'bg-indigo-600 text-white shadow' : 'text-gray-600 hover:bg-white/60'}`}
                 >
                   {item.label}
                 </button>
