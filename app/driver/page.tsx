@@ -28,6 +28,12 @@ export default function HybridDriverPage() {
 
   const [crmTab, setCrmTab] = useState<'dashboard' | 'drivers' | 'trips' | 'settings'>('dashboard');
   const [driverFilterTab, setDriverFilterTab] = useState<'all' | 'online' | 'offline' | 'pending' | 'blocked'>('all');
+  const [driverViewTab, setDriverViewTab] = useState<'praça' | 'reports'>('praça');
+  const [driverReportPeriod, setDriverReportPeriod] = useState<'day' | 'week' | 'month' | 'year' | 'all'>('day');
+  const [driverCompletedTrips, setDriverCompletedTrips] = useState<any[]>([]);
+  const [crmPeriodFilter, setCrmPeriodFilter] = useState<'day' | 'week' | 'month' | 'year' | 'all'>('all');
+  const [crmScopeMode, setCrmScopeMode] = useState<'global' | 'individual'>('global');
+  const [crmSelectedDriver, setCrmSelectedDriver] = useState<string>('all');
 
   const [isOnline, setIsOnline] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -133,6 +139,53 @@ export default function HybridDriverPage() {
       fetchCrmData();
     }
   }, [user, adminSubView]);
+
+    function isWithinPeriod(dateStr: string | null | undefined, period: 'day' | 'week' | 'month' | 'year' | 'all'): boolean {
+    if (period === 'all') return true;
+    if (!dateStr) return false;
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return false;
+    const now = new Date();
+    if (period === 'day') {
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+    }
+    if (period === 'week') {
+      const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      return d >= sevenDaysAgo;
+    }
+    if (period === 'month') {
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    }
+    if (period === 'year') {
+      return d.getFullYear() === now.getFullYear();
+    }
+    return true;
+  }
+
+  async function fetchDriverHistory() {
+    if (!user?.name) return;
+    const { data } = await supabase
+      .from('trips')
+      .select('*')
+      .eq('status', 'COMPLETED')
+      .eq('driver_name', user.name)
+      .order('created_at', { ascending: false })
+      .limit(500);
+
+    const list = data || [];
+    setDriverCompletedTrips(list);
+
+    const todayList = list.filter(t => isWithinPeriod(t.created_at, 'day'));
+    const sumToday = todayList.reduce((acc, t) => acc + (Number(t.fare_amount) || 0), 0);
+    setCompletedTripsCount(todayList.length);
+    setTodayEarnings(sumToday);
+  }
+
+  useEffect(() => {
+    if (user?.name && user?.type !== 'admin') {
+      fetchDriverHistory();
+    }
+  }, [user, activeTrip]);
 
   async function fetchCrmData() {
     const { data: tripsData } = await supabase.from('trips').select('*').order('created_at', { ascending: false }).limit(200);
@@ -842,8 +895,23 @@ export default function HybridDriverPage() {
   }
 
   if (user.type === 'admin' && adminSubView === 'crm') {
-    const totalRevenue = crmTrips.filter(t => t.status === 'COMPLETED').reduce((acc, curr) => acc + (Number(curr.fare_amount) || 0), 0);
+    const activeInProgressTrips = crmTrips.filter(t =>
+      ['PENDING', 'ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(String(t.status || '').toUpperCase())
+    );
+
+    const periodAndDriverFilteredTrips = crmTrips.filter(t => {
+      const matchPeriod = isWithinPeriod(t.created_at, crmPeriodFilter);
+      const matchDriver =
+        crmScopeMode === 'global' ||
+        crmSelectedDriver === 'all' ||
+        String(t.driver_name || '') === crmSelectedDriver;
+      return matchPeriod && matchDriver;
+    });
+
+    const completedFilteredTrips = periodAndDriverFilteredTrips.filter(t => t.status === 'COMPLETED');
+    const totalRevenue = completedFilteredTrips.reduce((acc, curr) => acc + (Number(curr.fare_amount) || 0), 0);
     const platformEarn = totalRevenue * 0.10;
+    const driverNetEarn = totalRevenue - platformEarn;
 
     const filteredDrivers = crmDrivers.filter(d => {
       if (driverFilterTab === 'online') return d.is_online && d.is_approved && !d.is_blocked;
@@ -859,11 +927,17 @@ export default function HybridDriverPage() {
           <header className="flex flex-col md:flex-row justify-between items-start md:items-center bg-gray-900 text-white p-6 rounded-3xl shadow-xl gap-4">
             <div>
               <h1 className="text-2xl font-black">📊 Central CRM & Torre Operacional</h1>
-              <p className="text-xs text-gray-400 mt-0.5">Gestão avançada de motoristas, corridas e parâmetros de cálculo</p>
+              <p className="text-xs text-gray-400 mt-0.5">Corridas em andamento, relatórios individuais/globais e gestão de motoristas</p>
             </div>
             <div className="flex items-center space-x-3">
-              <button 
-                onClick={() => setHideFinancials(!hideFinancials)} 
+              <button
+                onClick={fetchCrmData}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer transition-all shadow"
+              >
+                🔄 Atualizar Dados
+              </button>
+              <button
+                onClick={() => setHideFinancials(!hideFinancials)}
                 className="bg-gray-800 hover:bg-gray-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl border border-gray-700 cursor-pointer flex items-center space-x-2 transition-all shadow"
               >
                 <span>{hideFinancials ? '🙈 Oculto' : '👁️ Visível'}</span>
@@ -874,15 +948,63 @@ export default function HybridDriverPage() {
             </div>
           </header>
 
+          <section className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-gray-500 uppercase mr-1">Visão:</span>
+              <button
+                onClick={() => { setCrmScopeMode('global'); setCrmSelectedDriver('all'); }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer ${crmScopeMode === 'global' ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700'}`}
+              >
+                🌐 Global (Frota)
+              </button>
+              <button
+                onClick={() => setCrmScopeMode('individual')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer ${crmScopeMode === 'individual' ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700'}`}
+              >
+                🚗 Individual
+              </button>
+              {crmScopeMode === 'individual' && (
+                <select
+                  value={crmSelectedDriver}
+                  onChange={(e) => setCrmSelectedDriver(e.target.value)}
+                  className="bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs font-bold px-3 py-1.5 rounded-xl outline-none"
+                >
+                  <option value="all">Selecione o Motorista...</option>
+                  {crmDrivers.map((drv) => (
+                    <option key={drv.id} value={drv.name || ''}>{drv.name || 'Motorista'}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 bg-gray-100 p-1 rounded-xl">
+              {[
+                { key: 'day', label: 'Hoje' },
+                { key: 'week', label: 'Semanal' },
+                { key: 'month', label: 'Mensal' },
+                { key: 'year', label: 'Anual' },
+                { key: 'all', label: 'Tudo' }
+              ].map((p) => (
+                <button
+                  key={p.key}
+                  onClick={() => setCrmPeriodFilter(p.key as any)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${crmPeriodFilter === p.key ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-600'}`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </section>
+
           <div className="flex space-x-2 bg-white p-2 rounded-2xl shadow-sm border border-gray-200">
             <button onClick={() => setCrmTab('dashboard')} className={`flex-1 py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer ${crmTab === 'dashboard' ? 'bg-indigo-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}>
-              📈 Visão Geral (Dashboard)
+              📈 Visão Geral & Em Andamento ({activeInProgressTrips.length})
             </button>
             <button onClick={() => setCrmTab('drivers')} className={`flex-1 py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer ${crmTab === 'drivers' ? 'bg-indigo-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}>
               🚖 Motoristas ({crmDrivers.length})
             </button>
             <button onClick={() => setCrmTab('trips')} className={`flex-1 py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer ${crmTab === 'trips' ? 'bg-indigo-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}>
-              📋 Histórico de Corridas ({crmTrips.length})
+              📋 Relatório de Corridas ({periodAndDriverFilteredTrips.length})
             </button>
             <button onClick={() => setCrmTab('settings')} className={`flex-1 py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer ${crmTab === 'settings' ? 'bg-indigo-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}>
               ⚙️ Regras & Cálculo
@@ -905,18 +1027,55 @@ export default function HybridDriverPage() {
                   </p>
                 </div>
                 <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
-                  <p className="text-xs font-bold text-gray-400 uppercase">Motoristas Cadastrados</p>
-                  <p className="text-2xl font-black text-gray-800 mt-2">{crmDrivers.length}</p>
+                  <p className="text-xs font-bold text-gray-400 uppercase">Repasse Motorista (90%)</p>
+                  <p className="text-2xl font-black text-gray-800 mt-2">
+                    {hideFinancials ? 'R$ ••••••' : `R$ ${driverNetEarn.toFixed(2)}`}
+                  </p>
                 </div>
                 <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
-                  <p className="text-xs font-bold text-gray-400 uppercase">Corridas Realizadas</p>
-                  <p className="text-2xl font-black text-blue-600 mt-2">{crmTrips.filter(t => t.status === 'COMPLETED').length}</p>
+                  <p className="text-xs font-bold text-gray-400 uppercase">Corridas Concluídas</p>
+                  <p className="text-2xl font-black text-blue-600 mt-2">{completedFilteredTrips.length}</p>
                 </div>
               </div>
 
               <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 space-y-4">
-                <h3 className="text-lg font-bold text-gray-800 border-b pb-2">🔍 Status Operacional de Patos de Minas</h3>
-                <p className="text-sm text-gray-600">O sistema opera com a fórmula padrão: Preço = max({calcConfig.baseFareMinimum}, (KM + {calcConfig.standardPickupKm}) x 2.32).</p>
+                <div className="flex justify-between items-center border-b pb-3">
+                  <h3 className="text-lg font-bold text-gray-800">🚦 Corridas em Andamento ({activeInProgressTrips.length})</h3>
+                  <span className="text-xs font-bold bg-amber-100 text-amber-800 px-3 py-1 rounded-full">Tempo Real</span>
+                </div>
+
+                {activeInProgressTrips.length === 0 ? (
+                  <p className="text-sm text-gray-500 py-4 text-center">Nenhuma corrida em andamento ou aguardando motorista no momento.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="bg-gray-50 text-gray-500 font-bold border-b">
+                          <th className="p-3">Status</th>
+                          <th className="p-3">Passageiro</th>
+                          <th className="p-3">Motorista</th>
+                          <th className="p-3">Origem ➔ Destino</th>
+                          <th className="p-3">Valor</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {activeInProgressTrips.map((t) => (
+                          <tr key={t.id}>
+                            <td className="p-3">
+                              <span className="px-2.5 py-1 rounded-full font-extrabold text-[10px] bg-blue-100 text-blue-800">
+                                {t.status}
+                              </span>
+                            </td>
+                            <td className="p-3 font-bold text-gray-800">{t.passenger_name || 'Passageiro'}</td>
+                            <td className="p-3 font-semibold text-indigo-700">{t.driver_name || 'Aguardando aceite'}</td>
+                            <td className="p-3 text-gray-600 max-w-xs truncate">{t.origin_address} ➔ {t.destination_address}</td>
+                            <td className="p-3 font-black text-emerald-600">R$ {Number(t.fare_amount || 0).toFixed(2)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -925,7 +1084,7 @@ export default function HybridDriverPage() {
             <div className="bg-white rounded-3xl shadow-sm p-6 border border-gray-200 space-y-6">
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-4 gap-3">
                 <h2 className="text-lg font-bold text-gray-800">🚖 Gerenciamento de Motoristas</h2>
-                <div className="flex space-x-1 bg-gray-100 p-1.5 rounded-xl text-xs font-bold">
+                <div className="flex flex-wrap gap-1 bg-gray-100 p-1.5 rounded-xl text-xs font-bold">
                   <button onClick={() => setDriverFilterTab('all')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'all' ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}>Todos</button>
                   <button onClick={() => setDriverFilterTab('online')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'online' ? 'bg-white shadow text-emerald-600' : 'text-gray-500'}`}>Online</button>
                   <button onClick={() => setDriverFilterTab('offline')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'offline' ? 'bg-white shadow text-gray-600' : 'text-gray-500'}`}>Offline</button>
@@ -948,11 +1107,14 @@ export default function HybridDriverPage() {
                   <tbody className="divide-y">
                     {filteredDrivers.map((d) => {
                       const balance = Number(d.balance || 0);
+                      const drvCompleted = crmTrips.filter(tr => tr.status === 'COMPLETED' && tr.driver_name === d.name);
+                      const drvRevenue = drvCompleted.reduce((acc, tr) => acc + (Number(tr.fare_amount) || 0), 0);
                       return (
                         <tr key={d.id} className={d.is_blocked ? 'bg-red-50/40' : ''}>
                           <td className="p-3">
                             <p className="font-bold text-gray-800">{d.name || d.full_name || 'Motorista'}</p>
                             <p className="text-[11px] text-gray-500">{d.phone} • {d.email}</p>
+                            <p className="text-[10px] text-indigo-600 font-bold mt-0.5">{drvCompleted.length} corridas • {hideFinancials ? 'R$ ••••' : `R$ ${drvRevenue.toFixed(2)}`}</p>
                           </td>
                           <td className="p-3 text-gray-600">{d.vehicle_model || 'Carro'} • <span className="uppercase">{d.vehicle_plate || 'ABC-1234'}</span></td>
                           <td className="p-3 space-x-1">
@@ -987,11 +1149,17 @@ export default function HybridDriverPage() {
 
           {crmTab === 'trips' && (
             <div className="bg-white rounded-3xl shadow-sm p-6 border border-gray-200 space-y-4">
-              <h2 className="text-lg font-bold text-gray-800 border-b pb-2">📋 Histórico Completo de Viagens ({crmTrips.length})</h2>
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b pb-3 gap-2">
+                <h2 className="text-lg font-bold text-gray-800">📋 Relatório de Corridas ({periodAndDriverFilteredTrips.length})</h2>
+                <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full">
+                  Concluídas no filtro: {completedFilteredTrips.length} • {hideFinancials ? 'R$ ••••••' : `R$ ${totalRevenue.toFixed(2)}`}
+                </span>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="bg-gray-50 text-gray-500 font-bold border-b">
+                      <th className="p-3">Data</th>
                       <th className="p-3">Passageiro</th>
                       <th className="p-3">Origem ➔ Destino</th>
                       <th className="p-3">Motorista</th>
@@ -1000,14 +1168,13 @@ export default function HybridDriverPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {crmTrips.map((t) => (
+                    {periodAndDriverFilteredTrips.map((t) => (
                       <tr key={t.id}>
+                        <td className="p-3 text-gray-500 whitespace-nowrap">{t.created_at ? new Date(t.created_at).toLocaleDateString('pt-BR') : '-'}</td>
                         <td className="p-3 font-bold text-gray-800">{t.passenger_name}</td>
                         <td className="p-3 text-gray-600 max-w-xs truncate">{t.origin_address} ➔ {t.destination_address}</td>
                         <td className="p-3 text-gray-600">{t.driver_name || 'Não atribuído'}</td>
-                        <td className="p-3 font-bold text-emerald-600">
-                          {`R$ ${Number(t.fare_amount || 0).toFixed(2)}`}
-                        </td>
+                        <td className="p-3 font-bold text-emerald-600">{`R$ ${Number(t.fare_amount || 0).toFixed(2)}`}</td>
                         <td className="p-3"><span className="px-2 py-1 rounded-full font-bold text-[10px] bg-blue-100 text-blue-800">{t.status}</span></td>
                       </tr>
                     ))}
