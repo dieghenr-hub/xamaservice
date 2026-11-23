@@ -1282,14 +1282,14 @@ export default function HybridDriverPage() {
           <button
             type="button"
             onClick={() => setDriverViewTab('praca')}
-            className={lex-1 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all }
+            className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all ${driverViewTab === 'praca' ? 'bg-blue-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}
           >
             🚖 Praça & Corrida
           </button>
           <button
             type="button"
             onClick={() => { setDriverViewTab('reports'); fetchDriverHistory(); }}
-            className={lex-1 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all }
+            className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all ${driverViewTab === 'praca' ? 'bg-blue-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}
           >
             📊 Meus Ganhos & Histórico
           </button>
