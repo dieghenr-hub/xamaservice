@@ -163,24 +163,46 @@ export default function HybridDriverPage() {
   }
 
   async function fetchDriverHistory() {
-    if (!user?.name) return;
-    const { data } = await supabase
+    if (!user) return;
+    const { data, error } = await supabase
       .from('trips')
       .select('*')
-      .eq('status', 'COMPLETED')
-      .eq('driver_name', user.name)
       .order('created_at', { ascending: false })
       .limit(500);
 
-    const list = data || [];
+    if (error) {
+      console.error('Erro ao buscar historico do motorista:', error);
+      return;
+    }
+
+    const norm = (v: any) => String(v || '').trim().toLowerCase();
+    const userNameNorm = norm(user.name || user.full_name);
+    const userIdStr = String(user.id || '').trim();
+    const userEmailNorm = norm(user.email);
+    const userPhoneNorm = String(user.phone || '').replace(/\D/g, '');
+
+    const completedStatuses = ['COMPLETED', 'CONCLUIDA', 'CONCLUÍDA', 'FINALIZADA'];
+
+    const list = (data || []).filter((t: any) => {
+      const st = String(t.status || '').trim().toUpperCase();
+      if (!completedStatuses.includes(st)) return false;
+
+      const matchId = userIdStr && t.driver_id && String(t.driver_id).trim() === userIdStr;
+      const matchName = userNameNorm && norm(t.driver_name) === userNameNorm;
+      const matchEmail = userEmailNorm && t.driver_email && norm(t.driver_email) === userEmailNorm;
+      const matchPhone = userPhoneNorm && t.driver_phone && String(t.driver_phone).replace(/\D/g, '') === userPhoneNorm;
+
+      return Boolean(matchId || matchName || matchEmail || matchPhone);
+    });
+
     setDriverCompletedTrips(list);
 
-    const todayList = list.filter(t => isWithinPeriod(t.created_at, 'day'));
-    const sumToday = todayList.reduce((acc, t) => acc + (Number(t.fare_amount) || 0), 0);
+    const getTripDate = (t: any) => t.completed_at || t.updated_at || t.created_at;
+    const todayList = list.filter((t: any) => isWithinPeriod(getTripDate(t), 'day'));
+    const sumToday = todayList.reduce((acc: number, t: any) => acc + (Number(t.fare_amount) || 0), 0);
     setCompletedTripsCount(todayList.length);
     setTodayEarnings(sumToday);
   }
-
   useEffect(() => {
     if (user?.name && user?.type !== 'admin') {
       fetchDriverHistory();
@@ -1289,7 +1311,7 @@ export default function HybridDriverPage() {
           <button
             type="button"
             onClick={() => { setDriverViewTab('reports'); fetchDriverHistory(); }}
-            className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all ${driverViewTab === 'praca' ? 'bg-blue-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}
+            className={`flex-1 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all ${driverViewTab === 'reports' ? 'bg-blue-600 text-white shadow' : 'text-gray-600 hover:bg-gray-50'}`}
           >
             📊 Meus Ganhos & Histórico
           </button>
@@ -1331,7 +1353,7 @@ export default function HybridDriverPage() {
             </div>
 
             {(() => {
-              const filtered = driverCompletedTrips.filter((t: any) => isWithinPeriod(t.created_at, driverReportPeriod));
+              const filtered = driverCompletedTrips.filter((t: any) => isWithinPeriod((t.completed_at || t.updated_at || t.created_at), driverReportPeriod));
               const gross = filtered.reduce((acc: number, t: any) => acc + (Number(t.fare_amount) || 0), 0);
               const netEst = gross * 0.9;
               return (
