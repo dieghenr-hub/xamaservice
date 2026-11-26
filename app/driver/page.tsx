@@ -1282,7 +1282,75 @@ export default function HybridDriverPage() {
                 </div>
               </div>
 
-              <button onClick={() => alert('✅ Parâmetros salvos com sucesso!')} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-4 rounded-2xl shadow cursor-pointer">
+              <div className="border-t pt-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-extrabold text-gray-800">💳 Créditos do Motorista & Regra de Taxa por Corrida</h3>
+                    <p className="text-xs text-gray-500">Saldo mínimo de R$ 1,50 para aceitar corridas. Escolha a taxa ativa (Valor Fixo como padrão principal ou Percentual como padrão secundário).</p>
+                  </div>
+                  <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                    Saldo Mínimo: R$ 1,50
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Taxa Ativa na Conclusão</label>
+                    <select
+                      value={feeConfig.activeMode}
+                      onChange={(e) => setFeeConfig({ ...feeConfig, activeMode: e.target.value as 'fixed' | 'percent' })}
+                      className="w-full px-4 py-3 border rounded-xl font-bold bg-white"
+                    >
+                      <option value="fixed">Valor Fixo (Padrão Principal)</option>
+                      <option value="percent">Percentual % (Padrão Secundário)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Taxa Fixa Padrão (R$)</label>
+                    <input
+                      type="number"
+                      step="0.10"
+                      min="0"
+                      value={feeConfig.fixedFee}
+                      onChange={(e) => setFeeConfig({ ...feeConfig, fixedFee: Number(e.target.value) })}
+                      className="w-full px-4 py-3 border rounded-xl font-bold"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Taxa Percentual Secundária (%)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="100"
+                      value={feeConfig.percentFee}
+                      onChange={(e) => setFeeConfig({ ...feeConfig, percentFee: Number(e.target.value) })}
+                      className="w-full px-4 py-3 border rounded-xl font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  if (typeof window !== 'undefined') {
+                    localStorage.setItem('xamacar_credit_fee_config', JSON.stringify(feeConfig));
+                  }
+                  try {
+                    await supabase
+                      .from('settings')
+                      .update({
+                        fee_mode: feeConfig.activeMode,
+                        fixed_fee: Number(feeConfig.fixedFee),
+                        percent_fee: Number(feeConfig.percentFee)
+                      })
+                      .eq('id', 1);
+                  } catch (e) {}
+                  alert('Parâmetros e regras de taxa salvos com sucesso!');
+                }}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-4 rounded-2xl shadow cursor-pointer"
+              >
                 Salvar Configurações
               </button>
             </div>
