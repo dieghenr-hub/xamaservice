@@ -981,8 +981,11 @@ export default function HybridDriverPage() {
 
     const completedFilteredTrips = periodAndDriverFilteredTrips.filter(t => t.status === 'COMPLETED');
     const totalRevenue = completedFilteredTrips.reduce((acc, curr) => acc + (Number(curr.fare_amount) || 0), 0);
-    const platformEarn = totalRevenue * 0.10;
-    const driverNetEarn = totalRevenue - platformEarn;
+    const platformEarn =
+      feeConfig.activeMode === 'percent'
+        ? totalRevenue * (Number(feeConfig.percentFee || 0) / 100)
+        : Math.min(totalRevenue, Number(feeConfig.fixedFee || 0) * completedFilteredTrips.length);
+    const driverNetEarn = Math.max(0, totalRevenue - platformEarn);
 
     const filteredDrivers = crmDrivers.filter(d => {
       if (driverFilterTab === 'online') return d.is_online && d.is_approved && !d.is_blocked;
@@ -1092,13 +1095,13 @@ export default function HybridDriverPage() {
                   </p>
                 </div>
                 <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
-                  <p className="text-xs font-bold text-gray-400 uppercase">Taxa Plataforma (10%)</p>
+                  <p className="text-xs font-bold text-gray-400 uppercase">Taxa Plataforma</p>
                   <p className="text-2xl font-black text-indigo-600 mt-2">
                     {hideFinancials ? 'R$ ••••••' : `R$ ${platformEarn.toFixed(2)}`}
                   </p>
                 </div>
                 <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
-                  <p className="text-xs font-bold text-gray-400 uppercase">Repasse Motorista (90%)</p>
+                  <p className="text-xs font-bold text-gray-400 uppercase">Repasse Motorista</p>
                   <p className="text-2xl font-black text-gray-800 mt-2">
                     {hideFinancials ? 'R$ ••••••' : `R$ ${driverNetEarn.toFixed(2)}`}
                   </p>
