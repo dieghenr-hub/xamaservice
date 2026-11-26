@@ -128,9 +128,29 @@ export async function POST(request: Request) {
 
     if (action === 'COMPLETE_TRIP') {
       const fareVal = Number(tripObj.fare_amount ?? finalFare ?? 11.49);
-      const activeMode = feeConfig?.activeMode === 'percent' ? 'percent' : 'fixed';
-      const fixedVal = Number(feeConfig?.fixedFee ?? 2.0);
-      const percentVal = Number(feeConfig?.percentFee ?? 10.0);
+      let activeMode: 'fixed' | 'percent' = feeConfig?.activeMode === 'percent' ? 'percent' : 'fixed';
+      let fixedVal = Number(feeConfig?.fixedFee ?? 2.0);
+      let percentVal = Number(feeConfig?.percentFee ?? 10.0);
+
+      try {
+        const { data: globalSettings } = await supabase
+          .from('settings')
+          .select('fee_mode, fixed_fee, percent_fee')
+          .eq('id', 1)
+          .maybeSingle();
+
+        if (globalSettings) {
+          if (globalSettings.fee_mode === 'percent' || globalSettings.fee_mode === 'fixed') {
+            activeMode = globalSettings.fee_mode;
+          }
+          if (globalSettings.fixed_fee !== undefined && globalSettings.fixed_fee !== null && !Number.isNaN(Number(globalSettings.fixed_fee))) {
+            fixedVal = Number(globalSettings.fixed_fee);
+          }
+          if (globalSettings.percent_fee !== undefined && globalSettings.percent_fee !== null && !Number.isNaN(Number(globalSettings.percent_fee))) {
+            percentVal = Number(globalSettings.percent_fee);
+          }
+        }
+      } catch (e) {}
 
       feeDeducted = activeMode === 'percent'
         ? Number(((fareVal * percentVal) / 100).toFixed(2))

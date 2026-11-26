@@ -110,6 +110,33 @@ export default function HybridDriverPage() {
     }
     return { activeMode: 'fixed', fixedFee: 2.0, percentFee: 10.0, minBalance: 1.5 };
   });
+  useEffect(() => {
+    // xamacar_credit_fee_config synced from supabase
+    let active = true;
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('settings')
+          .select('fee_mode, fixed_fee, percent_fee')
+          .eq('id', 1)
+          .maybeSingle();
+        if (!active || !data) return;
+        setFeeConfig((prev) => {
+          const next = {
+            ...prev,
+            activeMode: data.fee_mode === 'percent' ? 'percent' : (data.fee_mode === 'fixed' ? 'fixed' : prev.activeMode),
+            fixedFee: data.fixed_fee !== undefined && data.fixed_fee !== null ? Number(data.fixed_fee) : prev.fixedFee,
+            percentFee: data.percent_fee !== undefined && data.percent_fee !== null ? Number(data.percent_fee) : prev.percentFee
+          };
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('xamacar_credit_fee_config', JSON.stringify(next));
+          }
+          return next;
+        });
+      } catch (e) {}
+    })();
+    return () => { active = false; };
+  }, []);
   const [calcConfig, setCalcConfig] = useState({
     gasPrice: 6.19,
     fuelConsumption: 8.0,
