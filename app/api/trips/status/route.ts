@@ -1,4 +1,4 @@
-﻿import { NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://fqsgiqzeaelzvwjattnz.supabase.co';
@@ -29,7 +29,7 @@ async function sendTelegramMessage(chatId: string | number, text: string, replyM
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { tripId, action, driverName, vehicleModel, vehiclePlate, finalFare, driverId } = body;
+    const { tripId, action, driverName, vehicleModel, vehiclePlate, finalFare, driverId, feeConfig } = body;
 
     if (!tripId || !action) {
       return NextResponse.json({ error: 'Parâmetros insuficientes' }, { status: 400 });
@@ -123,7 +123,41 @@ export async function POST(request: Request) {
       }
     }
 
-    return NextResponse.json({ success: true, trip: updatedTrip });
+    let newBalance: number | null = null;
+    let feeDeducted = 0;
+
+    if (action === 'COMPLETE_TRIP') {
+      const fareVal = Number(tripObj.fare_amount ?? finalFare ?? 11.49);
+      const activeMode = feeConfig?.activeMode === 'percent' ? 'percent' : 'fixed';
+      const fixedVal = Number(feeConfig?.fixedFee ?? 2.0);
+      const percentVal = Number(feeConfig?.percentFee ?? 10.0);
+
+      feeDeducted = activeMode === 'percent'
+        ? Number(((fareVal * percentVal) / 100).toFixed(2))
+        : Number(fixedVal.toFixed(2));
+
+      let drvQuery = supabase.from('drivers').select('id, name, balance');
+      if (driverId) {
+        drvQuery = drvQuery.eq('id', driverId);
+      } else {
+        const targetName = driverName || tripObj.driver_name;
+        if (targetName) {
+          drvQuery = drvQuery.eq('name', targetName);
+        }
+      }
+
+      const { data: drvRow } = await drvQuery.maybeSingle();
+      if (drvRow) {
+        const currentBal = Number(drvRow.balance ?? 0);
+        newBalance = Number((currentBal - feeDeducted).toFixed(2));
+        await supabase
+          .from('drivers')
+          .update({ balance: newBalance })
+          .eq('id', drvRow.id);
+      }
+    }
+
+    return NextResponse.json({ success: true, trip: updatedTrip, feeDeducted, newBalance });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Erro interno' }, { status: 500 });
   }

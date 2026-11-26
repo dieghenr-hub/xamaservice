@@ -88,6 +88,28 @@ export default function HybridDriverPage() {
   const [newAdminPassword, setNewAdminPassword] = useState('');
   const [confirmAdminPassword, setConfirmAdminPassword] = useState('');
 
+  const [feeConfig, setFeeConfig] = useState<{
+    activeMode: 'fixed' | 'percent';
+    fixedFee: number;
+    percentFee: number;
+    minBalance: number;
+  }>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('xamacar_credit_fee_config');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          return {
+            activeMode: parsed.activeMode === 'percent' ? 'percent' : 'fixed',
+            fixedFee: Number(parsed.fixedFee ?? 2.0),
+            percentFee: Number(parsed.percentFee ?? 10.0),
+            minBalance: 1.5
+          };
+        }
+      } catch (e) {}
+    }
+    return { activeMode: 'fixed', fixedFee: 2.0, percentFee: 10.0, minBalance: 1.5 };
+  });
   const [calcConfig, setCalcConfig] = useState({
     gasPrice: 6.19,
     fuelConsumption: 8.0,
