@@ -51,6 +51,13 @@ export async function POST(request: Request) {
       });
     }
 
+    const { data: existingTrip } = await supabase
+      .from('trips')
+      .select('id, status, fare_amount, driver_name')
+      .eq('id', tripId)
+      .maybeSingle();
+
+    const alreadyCompleted = existingTrip?.status === 'COMPLETED';
     let updateData: any = {};
 
     switch (action) {
@@ -112,7 +119,7 @@ export async function POST(request: Request) {
         await sendTelegramMessage(chatId, `🚖 <b>Seu motorista chegou!</b>\n\nO motorista já está aguardando no local de embarque. Por favor, dirija-se ao veículo! 🚗💨`);
       } else if (action === 'START_TRIP') {
         await sendTelegramMessage(chatId, `🚀 <b>Viagem Iniciada!</b>\n\nAproveite a corrida até o seu destino com a XamaCar. 🏁`);
-      } else if (action === 'COMPLETE_TRIP') {
+      } else if (action === 'COMPLETE_TRIP' && !alreadyCompleted) {
         const fare = Number(tripObj.fare_amount || finalFare || 11.49).toFixed(2);
         const ratingKeyboard = { inline_keyboard: [[{ text: '⭐ 1', callback_data: `rate_${tripId}_1` }, { text: '⭐ 2', callback_data: `rate_${tripId}_2` }, { text: '⭐ 3', callback_data: `rate_${tripId}_3` }, { text: '⭐ 4', callback_data: `rate_${tripId}_4` }, { text: '⭐ 5', callback_data: `rate_${tripId}_5` }]] };
         await sendTelegramMessage(chatId, `🏁 <b>Viagem Finalizada com Sucesso!</b>\n\n💰 <b>Valor total a pagar:</b> R$ ${fare}\n\nPor favor, avalie o atendimento do motorista abaixo:`, ratingKeyboard);
@@ -126,7 +133,7 @@ export async function POST(request: Request) {
     let newBalance: number | null = null;
     let feeDeducted = 0;
 
-    if (action === 'COMPLETE_TRIP') {
+    if (action === 'COMPLETE_TRIP' && !alreadyCompleted) {
       const fareVal = Number(tripObj.fare_amount ?? finalFare ?? 11.49);
       let activeMode: 'fixed' | 'percent' = feeConfig?.activeMode === 'percent' ? 'percent' : 'fixed';
       let fixedVal = Number(feeConfig?.fixedFee ?? 2.0);
