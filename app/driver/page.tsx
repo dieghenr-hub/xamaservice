@@ -453,7 +453,84 @@ export default function HybridDriverPage() {
   }, [activeTrip]);
 
   const seenPendingTripIdsRef = useRef<Set<string>>(new Set());
-  function playNewTripChime() { try { const AudioCtx = window.AudioContext || (window as any).webkitAudioContext; if (!AudioCtx) return; const ctx = new AudioCtx(); if (ctx.state === "suspended") ctx.resume().catch(() => {}); const notes = [{ freq: 587.33, start: 0, dur: 0.16 }, { freq: 880, start: 0.14, dur: 0.24 }]; notes.forEach(({ freq, start, dur }) => { const osc = ctx.createOscillator(); const gain = ctx.createGain(); const t0 = ctx.currentTime + start; const t1 = t0 + dur; osc.type = "sine"; osc.frequency.setValueAtTime(freq, t0); gain.gain.setValueAtTime(0.0001, t0); gain.gain.exponentialRampToValueAtTime(0.22, t0 + 0.025); gain.gain.exponentialRampToValueAtTime(0.0001, t1); osc.connect(gain); gain.connect(ctx.destination); osc.start(t0); osc.stop(t1 + 0.02); }); if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate([120, 70, 140]); setTimeout(() => ctx.close().catch(() => {}), 800); } catch (e) {} }
+  const audioCtxRef = useRef<AudioContext | null>(null);
+
+  useEffect(() => {
+    const unlockAudio = () => {
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+          audioCtxRef.current = new AudioCtx();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+          audioCtxRef.current.resume().catch(() => {});
+        }
+      } catch (e) {}
+    };
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('touchstart', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('touchstart', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+    };
+  }, []);
+
+  function playNewTripChime() {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      const notes = [
+        { freq: 523.25, start: 0.0, dur: 0.16 },
+        { freq: 659.25, start: 0.13, dur: 0.16 },
+        { freq: 783.99, start: 0.26, dur: 0.18 },
+        { freq: 1046.5, start: 0.40, dur: 0.28 }
+      ];
+      notes.forEach(({ freq, start, dur }) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t0 = ctx.currentTime + start;
+        const t1 = t0 + dur;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.exponentialRampToValueAtTime(0.24, t0 + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t1);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t1 + 0.02);
+      });
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate([140, 80, 180]);
+      }
+    } catch (e) {}
+  }
+
+  useEffect(() => {
+    const isDriverActive = Boolean(
+      isMounted &&
+      user &&
+      (user.type === 'driver' || (user.type === 'admin' && adminSubView === 'driver'))
+    );
+    if (!isDriverActive || !isOnline || activeTrip || pendingTrips.length === 0) return;
+
+    playNewTripChime();
+    const ringInterval = setInterval(() => {
+      playNewTripChime();
+    }, 2600);
+
+    return () => clearInterval(ringInterval);
+  }, [isMounted, user, adminSubView, isOnline, activeTrip, pendingTrips.length]);
   function handleTripCancelledByPassenger(passengerName: string) {
     try {
       const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
