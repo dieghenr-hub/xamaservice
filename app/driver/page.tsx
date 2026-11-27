@@ -188,16 +188,42 @@ export default function HybridDriverPage() {
     let active = true;
     const syncDriverBalance = async () => {
       try {
+        let resolvedBal: number | null = null;
         const { data } = await supabase
           .from('drivers')
-          .select('balance, is_blocked, is_approved')
+          .select('id, balance, is_blocked, is_approved')
           .eq('id', user.id)
           .maybeSingle();
-        if (!active || !data) return;
-        const dbBal = Number(data.balance ?? 0);
+        if (data && data.balance !== undefined && data.balance !== null) {
+          resolvedBal = Number(data.balance || 0);
+        }
+        const cleanPhone = String(user.phone || '').replace(/\D/g, '');
+        const cleanEmail = String(user.email || '').trim().toLowerCase();
+        if ((resolvedBal === null || resolvedBal === 0) && (cleanPhone || cleanEmail)) {
+          let q = supabase.from('drivers').select('id, balance, phone, email');
+          if (cleanPhone && cleanEmail) {
+            q = q.or(`phone.eq.${cleanPhone},email.eq.${cleanEmail}`);
+          } else if (cleanPhone) {
+            q = q.eq('phone', cleanPhone);
+          } else if (cleanEmail) {
+            q = q.eq('email', cleanEmail);
+          }
+          const { data: matches } = await q;
+          if (Array.isArray(matches) && matches.length > 0) {
+            const best = matches.reduce((acc: any, cur: any) => {
+              const curB = Number(cur.balance ?? 0);
+              const accB = Number(acc?.balance ?? -Infinity);
+              return curB > accB ? cur : acc;
+            }, null);
+            if (best && best.balance !== undefined && best.balance !== null) {
+              resolvedBal = Number(best.balance || 0);
+            }
+          }
+        }
+        if (!active || resolvedBal === null) return;
         setUser((prev: any) => {
-          if (!prev || Number(prev.balance ?? 0) === dbBal) return prev;
-          return { ...prev, balance: dbBal };
+          if (!prev || Number(prev.balance ?? 0) === resolvedBal) return prev;
+          return { ...prev, balance: resolvedBal };
         });
       } catch (e) {}
     };
@@ -207,7 +233,7 @@ export default function HybridDriverPage() {
       active = false;
       clearInterval(timer);
     };
-  }, [isMounted, user?.id, user?.type]);
+  }, [isMounted, user?.id, user?.type, user?.phone, user?.email]);
 
   useEffect(() => {
     if (user && user.type === 'admin' && adminSubView === 'crm') {
