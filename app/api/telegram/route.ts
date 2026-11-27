@@ -337,6 +337,27 @@ export async function POST(req: Request) {
 
       const session = userSessions.get(chatId);
 
+      if (data === 'chat_driver') {
+        const { data: activeChatTrip } = await supabase
+          .from('trips')
+          .select('id, status, driver_name')
+          .eq('passenger_chat_id', String(chatId))
+          .in('status', ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'])
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (!activeChatTrip?.id) {
+          await sendTelegramMessage(chatId, 'ℹ️ Você não possui uma corrida ativa no momento. Envie /start para solicitar uma corrida.');
+        } else {
+          await sendTelegramMessage(
+            chatId,
+            💬 <b>Chat com o Motorista ()</b>\n\nDigite agora mesmo a mensagem que você quer enviar para ele (ex.: <i>"Estou em frente ao portão"</i> ou <i>"Já estou descendo"</i>).
+          );
+        }
+        return NextResponse.json({ success: true });
+      }
+
       // Seleção de um estabelecimento/endereço da lista sugerida
       if (data.startsWith('pick_')) {
         const idx = Number(data.replace('pick_', ''));

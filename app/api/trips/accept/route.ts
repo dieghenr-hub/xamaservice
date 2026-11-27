@@ -29,15 +29,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: updateError?.message || 'Corrida não encontrada' }, { status: 400 });
     }
 
-    // 2. Envia notificação no Telegram informando o passageiro que o motorista aceitou
-    if (trip.passenger_phone && TELEGRAM_BOT_TOKEN) {
+    // 2. Envia notificação no Telegram informando o passageiro que o motorista aceitou + opção de iniciar chat
+    const targetChatId = trip.passenger_chat_id || trip.passenger_phone;
+    if (targetChatId && TELEGRAM_BOT_TOKEN) {
       await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chat_id: trip.passenger_phone,
-          text: `🚗 **Motorista Encontrado!**\n\n👤 **Motorista:** ${driverName}\n🚙 **Veículo:** ${driverVehicle}\n🔢 **Placa:** ${driverPlate}\n\nO motorista está a caminho do local de origem.`,
-          parse_mode: 'Markdown'
+          chat_id: targetChatId,
+          text: `🚗 **Motorista Encontrado!**\n\n👤 **Motorista:** ${driverName}\n🚙 **Veículo:** ${driverVehicle}\n🔢 **Placa:** ${driverPlate}\n\nO motorista está a caminho do local de origem.\n\n💬 *Precisa falar com o motorista? Basta digitar sua mensagem aqui mesmo no chat ou tocar no botão abaixo.*`,
+          parse_mode: 'Markdown',
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '💬 Enviar mensagem ao motorista', callback_data: 'chat_driver' }
+              ]
+            ]
+          }
         })
       });
     }
