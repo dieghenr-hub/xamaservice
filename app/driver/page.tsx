@@ -184,7 +184,8 @@ export default function HybridDriverPage() {
   }, [activeTrip, isMounted]);
 
   useEffect(() => {
-    if (!isMounted || !user || user.type !== 'driver' || !user.id) return;
+    const isDriverSession = Boolean(isMounted && user && user.id && (user.type === 'driver' || (user.type === 'admin' && adminSubView === 'driver')));
+    if (!isDriverSession) return;
     let active = true;
     const syncDriverBalance = async () => {
       try {
@@ -197,8 +198,9 @@ export default function HybridDriverPage() {
         if (data && data.balance !== undefined && data.balance !== null) {
           resolvedBal = Number(data.balance || 0);
         }
-        const cleanPhone = String(user.phone || '').replace(/\D/g, '');
-        const cleanEmail = String(user.email || '').trim().toLowerCase();
+        const fallbackPhones = ['34991590329', '34991590329'].filter(Boolean);
+        const cleanPhone = String(user.phone || (user.type === 'admin' ? '34991590329' : '')).replace(/\D/g, '') || fallbackPhones[0] || '';
+        const cleanEmail = String(user.email || (user.type === 'admin' ? 'dieghenr@hotmail.com' : '')).trim().toLowerCase();
         if ((resolvedBal === null || resolvedBal === 0) && (cleanPhone || cleanEmail)) {
           let q = supabase.from('drivers').select('id, balance, phone, email');
           if (cleanPhone && cleanEmail) {
@@ -233,7 +235,7 @@ export default function HybridDriverPage() {
       active = false;
       clearInterval(timer);
     };
-  }, [isMounted, user?.id, user?.type, user?.phone, user?.email]);
+  }, [isMounted, user?.id, user?.type, user?.phone, user?.email, adminSubView]);
 
   useEffect(() => {
     if (user && user.type === 'admin' && adminSubView === 'crm') {
