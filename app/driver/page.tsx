@@ -1521,7 +1521,15 @@ export default function HybridDriverPage() {
             {(() => {
               const filtered = driverCompletedTrips.filter((t: any) => isWithinPeriod((t.completed_at || t.updated_at || t.created_at), driverReportPeriod));
               const gross = filtered.reduce((acc: number, t: any) => acc + (Number(t.fare_amount) || 0), 0);
-              const netEst = gross * 0.9;
+              const feePct = Number(feeConfig.percentFee || 0);
+              const feeFix = Number(feeConfig.fixedFee || 0);
+              const feeTotal = feeConfig.activeMode === 'percent'
+                ? gross * (feePct / 100)
+                : Math.min(gross, feeFix * filtered.length);
+              const netEst = Math.max(0, gross - feeTotal);
+              const netLabel = feeConfig.activeMode === 'percent'
+                ? `Líquido Est. (${feePct}%)`
+                : 'Líquido Est. (Fixo)';
               return (
                 <>
                   <div className="grid grid-cols-3 gap-3 text-center">
@@ -1532,7 +1540,7 @@ export default function HybridDriverPage() {
                       </p>
                     </div>
                     <div className="bg-indigo-50 border border-indigo-200 p-3.5 rounded-2xl">
-                      <p className="text-[10px] font-bold text-indigo-800 uppercase">Líquido Est. (90%)</p>
+                      <p className="text-[10px] font-bold text-indigo-800 uppercase">{netLabel}</p>
                       <p className="text-base font-black text-indigo-700 mt-1">
                         {hideFinancials ? '******' : `R$ ${netEst.toFixed(2)}`}
                       </p>
