@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect , useRef} from 'react';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://fqsgiqzeaelzvwjattnz.supabase.co';
@@ -443,6 +443,8 @@ export default function HybridDriverPage() {
     return () => clearInterval(checkInterval);
   }, [activeTrip]);
 
+  const seenPendingTripIdsRef = useRef<Set<string>>(new Set());
+  function playNewTripChime() { try { const AudioCtx = window.AudioContext || (window as any).webkitAudioContext; if (!AudioCtx) return; const ctx = new AudioCtx(); if (ctx.state === "suspended") ctx.resume().catch(() => {}); const notes = [{ freq: 587.33, start: 0, dur: 0.16 }, { freq: 880, start: 0.14, dur: 0.24 }]; notes.forEach(({ freq, start, dur }) => { const osc = ctx.createOscillator(); const gain = ctx.createGain(); const t0 = ctx.currentTime + start; const t1 = t0 + dur; osc.type = "sine"; osc.frequency.setValueAtTime(freq, t0); gain.gain.setValueAtTime(0.0001, t0); gain.gain.exponentialRampToValueAtTime(0.22, t0 + 0.025); gain.gain.exponentialRampToValueAtTime(0.0001, t1); osc.connect(gain); gain.connect(ctx.destination); osc.start(t0); osc.stop(t1 + 0.02); }); if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate([120, 70, 140]); setTimeout(() => ctx.close().catch(() => {}), 800); } catch (e) {} }
   function handleTripCancelledByPassenger(passengerName: string) {
     try {
       const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -585,6 +587,10 @@ export default function HybridDriverPage() {
           }
         }
 
+        const currentIds = new Set<string>(activeAuctionTrips.map((t: any) => String(t.id)));
+        const hasBrandNewTrip = activeAuctionTrips.some((t: any) => !seenPendingTripIdsRef.current.has(String(t.id)));
+        seenPendingTripIdsRef.current = currentIds;
+        if (hasBrandNewTrip) playNewTripChime();
         setPendingTrips(activeAuctionTrips);
       } else {
         setPendingTrips([]);
