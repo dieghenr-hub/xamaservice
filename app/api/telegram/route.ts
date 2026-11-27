@@ -1,4 +1,4 @@
-﻿import { NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://fqsgiqzeaelzvwjattnz.supabase.co';
@@ -559,6 +559,29 @@ export async function POST(req: Request) {
     const venue = message.venue;
 
     let session = userSessions.get(chatId) || { step: 'IDLE' };
+
+    // Encaminhar resposta do passageiro para o motorista quando houver corrida ativa e sem fluxo de pedido aberto
+    if (text && !text.startsWith('/') && (!session.step || session.step === 'IDLE')) {
+      const { data: activePassengerTrip } = await supabase
+        .from('trips')
+        .select('id, status, passenger_name')
+        .eq('passenger_chat_id', String(chatId))
+        .in('status', ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'])
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (activePassengerTrip?.id) {
+        await supabase.from('trip_messages').insert([{
+          trip_id: activePassengerTrip.id,
+          sender_role: 'passenger',
+          sender_name: activePassengerTrip.passenger_name || message.from?.first_name || 'Passageiro',
+          message: text
+        }]);
+        await sendTelegramMessage(chatId, '✅ <b>Mensagem enviada ao motorista!</b>');
+        return NextResponse.json({ success: true });
+      }
+    }
 
     // COMANDO /start
     if (text === '/start') {

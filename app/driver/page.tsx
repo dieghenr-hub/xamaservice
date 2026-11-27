@@ -31,6 +31,10 @@ export default function HybridDriverPage() {
   const [driverViewTab, setDriverViewTab] = useState<'praca' | 'reports'>('praca');
   const [driverReportPeriod, setDriverReportPeriod] = useState<'day' | 'week' | 'month' | 'year' | 'all'>('day');
   const [driverCompletedTrips, setDriverCompletedTrips] = useState<any[]>([]);
+  const [tripMessages, setTripMessages] = useState<any[]>([]);
+  const [chatInput, setChatInput] = useState<string>('');
+  const [isSendingChat, setIsSendingChat] = useState<boolean>(false);
+  const [chatNotice, setChatNotice] = useState<string>('');
   const [crmPeriodFilter, setCrmPeriodFilter] = useState<'day' | 'week' | 'month' | 'year' | 'all'>('all');
   const [crmScopeMode, setCrmScopeMode] = useState<'global' | 'individual'>('global');
   const [crmSelectedDriver, setCrmSelectedDriver] = useState<string>('all');
@@ -236,6 +240,76 @@ export default function HybridDriverPage() {
       clearInterval(timer);
     };
   }, [isMounted, user?.id, user?.type, user?.phone, user?.email, user?.name, adminSubView]);
+
+  useEffect(() => {
+    const tripId = activeTrip?.id;
+    const st = String(activeTrip?.status || '').toUpperCase();
+    const canChat = Boolean(tripId && ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(st));
+    if (!canChat) {
+      setTripMessages([]);
+      return;
+    }
+    let active = true;
+    const loadMessages = async () => {
+      try {
+        const { data } = await supabase
+          .from('trip_messages')
+          .select('id, trip_id, sender_role, sender_name, message, created_at')
+          .eq('trip_id', tripId)
+          .order('created_at', { ascending: true });
+        if (active && Array.isArray(data)) {
+          setTripMessages(data);
+        }
+      } catch (e) {}
+    };
+    loadMessages();
+    const poll = setInterval(loadMessages, 3000);
+    const channel = supabase
+      .channel(`trip_chat_${tripId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'trip_messages', filter: `trip_id=eq.${tripId}` }, (payload: any) => {
+        if (!active || !payload?.new) return;
+        setTripMessages((prev: any[]) => prev.some((m) => m.id === payload.new.id) ? prev : [...prev, payload.new]);
+      })
+      .subscribe();
+    return () => {
+      active = false;
+      clearInterval(poll);
+      supabase.removeChannel(channel);
+    };
+  }, [activeTrip?.id, activeTrip?.status]);
+
+  async function handleSendTripChat(customText?: string) {
+    const msgToSend = String(customText ?? chatInput).trim();
+    if (!msgToSend || !activeTrip?.id || isSendingChat) return;
+    setIsSendingChat(true);
+    setChatNotice('');
+    try {
+      const driverDisplayName = user?.name || 'Diego Henrique';
+      const res = await fetch('/api/trips/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tripId: activeTrip.id,
+          message: msgToSend,
+          driverName: driverDisplayName
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        setChatNotice(json?.error || 'Falha ao enviar mensagem.');
+        return;
+      }
+      if (json.data) {
+        setTripMessages((prev: any[]) => prev.some((m) => m.id === json.data.id) ? prev : [...prev, json.data]);
+      }
+      if (customText === undefined) setChatInput('');
+      setChatNotice(json.telegramSent ? 'Enviado ao Telegram do passageiro.' : 'Salvo no chat (sem chat_id no Telegram).');
+    } catch (e: any) {
+      setChatNotice(e?.message || 'Erro de rede ao enviar mensagem.');
+    } finally {
+      setIsSendingChat(false);
+    }
+  }
 
   useEffect(() => {
     if (user && user.type === 'admin' && adminSubView === 'crm') {
@@ -1713,6 +1787,46 @@ export default function HybridDriverPage() {
                 <button onClick={handleDriverCancelActiveTrip} className="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold py-3 rounded-xl text-sm cursor-pointer">
                   ❌ Cancelar Corrida (Motorista)
                 </button>
+              </div>
+            )}
+
+            {['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'].includes(String(activeTrip.status || '').toUpperCase()) && (
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black text-slate-800 uppercase">💬 Chat Motorista ↔ Passageiro (Telegram)</span>
+                  <span className="text-[11px] text-slate-500 font-semibold">{tripMessages.length} msg</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {['Cheguei no ponto de embarque', 'Estou a 2 minutos', 'Aguardando na frente', 'Trânsito lento, já estou a caminho'].map((chip) => (
+                    <button key={chip} type="button" disabled={isSendingChat} onClick={() => handleSendTripChat(chip)} className="text-[11px] font-bold bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 px-2.5 py-1 rounded-full transition-colors cursor-pointer">
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+                <div className="max-h-40 overflow-y-auto space-y-1.5 bg-white border border-slate-100 rounded-xl p-2.5">
+                  {tripMessages.length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-2">Nenhuma mensagem na corrida ainda. Use um atalho ou escreva abaixo.</p>
+                  ) : (
+                    tripMessages.map((m: any) => {
+                      const isDriver = m.sender_role === 'driver';
+                      return (
+                        <div key={m.id} className={`flex flex-col ${isDriver ? 'items-end' : 'items-start'}`}>
+                          <span className="text-[10px] font-bold text-slate-400 px-1">{isDriver ? (m.sender_name || 'Motorista') : (m.sender_name || 'Passageiro')}</span>
+                          <div className={`max-w-[85%] px-3 py-1.5 rounded-2xl text-xs font-medium ${isDriver ? 'bg-blue-600 text-white' : 'bg-emerald-100 text-emerald-950'}`}>
+                            {m.message}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <input type="text" value={chatInput} onChange={(e) => setChatInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleSendTripChat(); } }} placeholder="Digite uma mensagem para o passageiro..." className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                  <button type="button" disabled={isSendingChat || !chatInput.trim()} onClick={() => handleSendTripChat()} className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-extrabold px-4 py-2 rounded-xl cursor-pointer">
+                    {isSendingChat ? '...' : 'Enviar'}
+                  </button>
+                </div>
+                {chatNotice && <p className="text-[11px] font-semibold text-slate-600">{chatNotice}</p>}
               </div>
             )}
 
