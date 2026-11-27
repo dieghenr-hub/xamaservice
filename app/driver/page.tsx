@@ -184,6 +184,32 @@ export default function HybridDriverPage() {
   }, [activeTrip, isMounted]);
 
   useEffect(() => {
+    if (!isMounted || !user || user.type !== 'driver' || !user.id) return;
+    let active = true;
+    const syncDriverBalance = async () => {
+      try {
+        const { data } = await supabase
+          .from('drivers')
+          .select('balance, is_blocked, is_approved')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (!active || !data) return;
+        const dbBal = Number(data.balance ?? 0);
+        setUser((prev: any) => {
+          if (!prev || Number(prev.balance ?? 0) === dbBal) return prev;
+          return { ...prev, balance: dbBal };
+        });
+      } catch (e) {}
+    };
+    syncDriverBalance();
+    const timer = setInterval(syncDriverBalance, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isMounted, user?.id, user?.type]);
+
+  useEffect(() => {
     if (user && user.type === 'admin' && adminSubView === 'crm') {
       fetchCrmData();
     }
@@ -648,11 +674,27 @@ export default function HybridDriverPage() {
     if (!activeTrip) return;
     setActiveTrip((prev: any) => ({ ...prev, status: 'COMPLETED' }));
     try {
-      await fetch('/api/trips/status', {
+      const res = await fetch('/api/trips/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tripId: activeTrip.id, action: 'COMPLETE_TRIP', finalFare: activeTrip.fare_amount })
+        body: JSON.stringify({
+          tripId: activeTrip.id,
+          action: 'COMPLETE_TRIP',
+          finalFare: activeTrip.fare_amount,
+          driverId: user?.id,
+          driverName: user?.name || activeTrip.driver_name,
+          feeConfig
+        })
       });
+      const data = await res.json().catch(() => null);
+      if (data && typeof data.newBalance === 'number' && !Number.isNaN(data.newBalance)) {
+        setUser((prev: any) => prev ? { ...prev, balance: data.newBalance } : prev);
+      } else if (user?.id) {
+        const { data: freshDrv } = await supabase.from('drivers').select('balance').eq('id', user.id).maybeSingle();
+        if (freshDrv && freshDrv.balance !== undefined) {
+          setUser((prev: any) => prev ? { ...prev, balance: Number(freshDrv.balance || 0) } : prev);
+        }
+      }
     } catch (err) {}
   }
 
@@ -988,6 +1030,10 @@ export default function HybridDriverPage() {
     const driverNetEarn = Math.max(0, totalRevenue - platformEarn);
 
     const filteredDrivers = crmDrivers.filter(d => {
+      if (crmScopeMode === 'individual' && crmSelectedDriver !== 'all') {
+        const drvName = String(d.name || d.full_name || '');
+        if (drvName !== crmSelectedDriver) return false;
+      }
       if (driverFilterTab === 'online') return d.is_online && d.is_approved && !d.is_blocked;
       if (driverFilterTab === 'offline') return !d.is_online && d.is_approved && !d.is_blocked;
       if (driverFilterTab === 'pending') return d.is_approved === false;
