@@ -352,7 +352,7 @@ export async function POST(req: Request) {
         } else {
           await sendTelegramMessage(
             chatId,
-            💬 <b>Chat com o Motorista ()</b>\n\nDigite agora mesmo a mensagem que você quer enviar para ele (ex.: <i>"Estou em frente ao portão"</i> ou <i>"Já estou descendo"</i>).
+            `💬 <b>Chat com o Motorista (${activeChatTrip.driver_name || 'Motorista'})</b>\n\nDigite agora mesmo a mensagem que você quer enviar para ele (ex.: <i>"Estou em frente ao portão"</i> ou <i>"Já estou descendo"</i>).`
           );
         }
         return NextResponse.json({ success: true });
