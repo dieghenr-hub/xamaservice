@@ -112,9 +112,14 @@ export async function POST(request: Request) {
         const dName = driverName || tripObj.driver_name || 'Motorista';
         const dModel = vehicleModel || tripObj.driver_vehicle || 'Veículo Cadastrado';
         const dPlate = vehiclePlate || tripObj.driver_plate || 'ABC-1234';
-        const cancelKeyboard = { inline_keyboard: [[{ text: '❌ Cancelar Corrida', callback_data: `cancel_${tripId}` }]] };
+        const cancelKeyboard = {
+          inline_keyboard: [
+            [{ text: '💬 Falar com o Motorista', callback_data: 'chat_driver' }],
+            [{ text: '❌ Cancelar Corrida', callback_data: `cancel_${tripId}` }]
+          ]
+        };
 
-        await sendTelegramMessage(chatId, `🎉 <b>Corrida Aceita!</b>\n\n🚗 <b>Motorista:</b> ${dName}\n🚙 <b>Veículo:</b> ${dModel}\n🪪 <b>Placa:</b> <code>${dPlate}</code>\n\nO motorista está a caminho do local de embarque! 📍`, cancelKeyboard);
+        await sendTelegramMessage(chatId, `🎉 <b>Corrida Aceita!</b>\n\n🚗 <b>Motorista:</b> ${dName}\n🚙 <b>Veículo:</b> ${dModel}\n🪪 <b>Placa:</b> <code>${dPlate}</code>\n\nO motorista está a caminho do local de embarque! 📍\n\n💬 <i>Quer falar com o motorista? Toque em <b>Falar com o Motorista</b> ou digite sua mensagem aqui.</i>`, cancelKeyboard);
       } else if (action === 'ARRIVED') {
         await sendTelegramMessage(chatId, `🚖 <b>Seu motorista chegou!</b>\n\nO motorista já está aguardando no local de embarque. Por favor, dirija-se ao veículo! 🚗💨`);
       } else if (action === 'START_TRIP') {
