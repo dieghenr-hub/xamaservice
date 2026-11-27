@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "XamaCar - Central de Corridas",
     short_name: "XamaCar",
     description: "Central de corridas e painel do motorista XamaCar",
-    start_url: '/login',
+    start_url: '/',
     scope: "/",
     display: "standalone",
     orientation: "portrait",
