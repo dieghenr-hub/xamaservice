@@ -184,47 +184,47 @@ export default function HybridDriverPage() {
   }, [activeTrip, isMounted]);
 
   useEffect(() => {
-    const isDriverSession = Boolean(isMounted && user && user.id && (user.type === 'driver' || (user.type === 'admin' && adminSubView === 'driver')));
+    const isDriverSession = Boolean(isMounted && user && (user.type === 'driver' || (user.type === 'admin' && adminSubView === 'driver')));
     if (!isDriverSession) return;
     let active = true;
     const syncDriverBalance = async () => {
       try {
-        let resolvedBal: number | null = null;
-        const { data } = await supabase
+        const { data: allDrivers } = await supabase
           .from('drivers')
-          .select('id, balance, is_blocked, is_approved')
-          .eq('id', user.id)
-          .maybeSingle();
-        if (data && data.balance !== undefined && data.balance !== null) {
-          resolvedBal = Number(data.balance || 0);
-        }
-        const fallbackPhones = ['34991590329', '34991590329'].filter(Boolean);
-        const cleanPhone = String(user.phone || (user.type === 'admin' ? '34991590329' : '')).replace(/\D/g, '') || fallbackPhones[0] || '';
+          .select('id, name, phone, email, balance, is_blocked, is_approved, created_at')
+          .order('created_at', { ascending: false });
+        if (!active || !Array.isArray(allDrivers) || allDrivers.length === 0) return;
+
+        const cleanPhone = String(user.phone || (user.type === 'admin' ? '34991590329' : '')).replace(/\D/g, '');
         const cleanEmail = String(user.email || (user.type === 'admin' ? 'dieghenr@hotmail.com' : '')).trim().toLowerCase();
-        if ((resolvedBal === null || resolvedBal === 0) && (cleanPhone || cleanEmail)) {
-          let q = supabase.from('drivers').select('id, balance, phone, email');
-          if (cleanPhone && cleanEmail) {
-            q = q.or(`phone.eq.${cleanPhone},email.eq.${cleanEmail}`);
-          } else if (cleanPhone) {
-            q = q.eq('phone', cleanPhone);
-          } else if (cleanEmail) {
-            q = q.eq('email', cleanEmail);
-          }
-          const { data: matches } = await q;
-          if (Array.isArray(matches) && matches.length > 0) {
-            const best = matches.reduce((acc: any, cur: any) => {
-              const curB = Number(cur.balance ?? 0);
-              const accB = Number(acc?.balance ?? -Infinity);
-              return curB > accB ? cur : acc;
-            }, null);
-            if (best && best.balance !== undefined && best.balance !== null) {
-              resolvedBal = Number(best.balance || 0);
-            }
-          }
-        }
-        if (!active || resolvedBal === null) return;
+        const cleanName = String(user.name || (user.type === 'admin' ? 'Diego Henrique' : '')).trim().toLowerCase();
+
+        const byId = user.id ? allDrivers.filter((d: any) => String(d.id) === String(user.id)) : [];
+        const byContact = allDrivers.filter((d: any) => {
+          const p = String(d.phone || '').replace(/\D/g, '');
+          const e = String(d.email || '').trim().toLowerCase();
+          const n = String(d.name || '').trim().toLowerCase();
+          const phoneMatch = cleanPhone && p && (p === cleanPhone || p.endsWith(cleanPhone) || cleanPhone.endsWith(p));
+          const emailMatch = cleanEmail && e && e === cleanEmail;
+          const nameMatch = !phoneMatch && !emailMatch && cleanName && n && n.includes('diego henrique');
+          return Boolean(phoneMatch || emailMatch || nameMatch);
+        });
+
+        const candidates = byContact.length > 0 ? byContact : byId;
+        if (candidates.length === 0) return;
+
+        const chosen = candidates.reduce((best: any, cur: any) => {
+          const curBal = Number(cur.balance ?? 0);
+          const bestBal = Number(best?.balance ?? -Infinity);
+          if (curBal !== bestBal) return curBal > bestBal ? cur : best;
+          return best;
+        }, candidates[0]);
+
+        const resolvedBal = Number(chosen?.balance ?? 0);
         setUser((prev: any) => {
-          if (!prev || Number(prev.balance ?? 0) === resolvedBal) return prev;
+          if (!prev) return prev;
+          const prevBal = Number(prev.balance ?? 0);
+          if (prevBal === resolvedBal) return prev;
           return { ...prev, balance: resolvedBal };
         });
       } catch (e) {}
@@ -235,7 +235,7 @@ export default function HybridDriverPage() {
       active = false;
       clearInterval(timer);
     };
-  }, [isMounted, user?.id, user?.type, user?.phone, user?.email, adminSubView]);
+  }, [isMounted, user?.id, user?.type, user?.phone, user?.email, user?.name, adminSubView]);
 
   useEffect(() => {
     if (user && user.type === 'admin' && adminSubView === 'crm') {
