@@ -9,6 +9,15 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 
 export default function HybridDriverPage() {
   const [isMounted, setIsMounted] = useState(false);
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const viewParam = params.get('view');
+      if (viewParam === 'login' || viewParam === 'register' || viewParam === 'home') {
+        setAuthView(viewParam);
+      }
+    }
+  }, []);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
 
   const [user, setUser] = useState<any>(() => {
@@ -903,7 +912,14 @@ export default function HybridDriverPage() {
       return;
     }
 
-    alert('⚠️ Credenciais inválidas ou usuário não encontrado.');
+    if (cleanInput.includes('@')) {
+      setRegEmail(cleanInput.toLowerCase());
+    } else if (digitsOnly.length >= 8) {
+      setRegPhone(digitsOnly);
+    }
+    setAuthView('register');
+    alert('ℹ️ Usuário não identificado. Você foi direcionado para a aba de Cadastro.');
+    return;
   }
 
   async function handleRegisterDriver(e: React.FormEvent) {
@@ -958,7 +974,7 @@ export default function HybridDriverPage() {
       <main className="min-h-screen bg-gray-900 flex items-center justify-center p-6">
         <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-md w-full space-y-6">
           <div className="text-center">
-            <h1 className="text-3xl font-black text-gray-800">🚖 XamaCar</h1>
+            <h1 className="text-3xl font-black text-slate-900 placeholder:text-slate-400">🚖 XamaCar</h1>
             <p className="text-xs text-gray-500 uppercase tracking-widest mt-1">Portal Operacional</p>
           </div>
 
@@ -967,7 +983,7 @@ export default function HybridDriverPage() {
               <button onClick={() => setAuthView('login')} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-2xl shadow-lg cursor-pointer text-base transition-all">
                 Entrar
               </button>
-              <button onClick={() => setAuthView('register')} className="w-full bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold py-4 rounded-2xl shadow-sm cursor-pointer text-base transition-all border border-gray-200">
+              <button onClick={() => setAuthView('register')} className="w-full bg-gray-100 hover:bg-gray-200 text-slate-900 placeholder:text-slate-400 font-bold py-4 rounded-2xl shadow-sm cursor-pointer text-base transition-all border border-gray-200">
                 Cadastro
               </button>
             </div>
@@ -983,7 +999,7 @@ export default function HybridDriverPage() {
                   onChange={(e) => setLoginIdentifier(e.target.value)} 
                   required 
                   placeholder="Digite seu dado de acesso" 
-                  className="w-full px-4 py-3 border rounded-xl text-gray-800 font-medium outline-none focus:ring-2 focus:ring-blue-500 text-sm" 
+                  className="w-full px-4 py-3 border rounded-xl text-slate-900 placeholder:text-slate-400 font-medium outline-none focus:ring-2 focus:ring-blue-500 text-sm" 
                 />
               </div>
               <div>
@@ -994,7 +1010,7 @@ export default function HybridDriverPage() {
                   onChange={(e) => setLoginPassword(e.target.value)} 
                   required 
                   placeholder="••••••••" 
-                  className="w-full px-4 py-3 border rounded-xl text-gray-800 font-medium outline-none focus:ring-2 focus:ring-blue-500 text-sm" 
+                  className="w-full px-4 py-3 border rounded-xl text-slate-900 placeholder:text-slate-400 font-medium outline-none focus:ring-2 focus:ring-blue-500 text-sm" 
                 />
               </div>
               <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl shadow-lg cursor-pointer text-base">
@@ -1078,7 +1094,7 @@ export default function HybridDriverPage() {
         <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-md w-full space-y-6">
           <div className="text-center border-b pb-4">
             <span className="bg-red-100 text-red-800 text-xs font-black px-3 py-1 rounded-full uppercase">Torre de Controle ADM</span>
-            <h2 className="text-2xl font-black text-gray-800 mt-2">Olá, {user.name}</h2>
+            <h2 className="text-2xl font-black text-slate-900 placeholder:text-slate-400 mt-2">Olá, {user.name}</h2>
           </div>
           <div className="space-y-4">
             <button onClick={() => setAdminSubView('crm')} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold py-4 rounded-2xl shadow-lg transition-all cursor-pointer text-base">📊 Central CRM Profissional</button>
@@ -1097,7 +1113,7 @@ export default function HybridDriverPage() {
     return (
       <main className="min-h-screen bg-gray-900 flex items-center justify-center p-6">
         <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-md w-full space-y-6">
-          <h2 className="text-xl font-black text-gray-800 border-b pb-3">🔐 Alterar Senha ADM</h2>
+          <h2 className="text-xl font-black text-slate-900 placeholder:text-slate-400 border-b pb-3">🔐 Alterar Senha ADM</h2>
           <form onSubmit={handleChangeAdminPassword} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Nova Senha</label>
@@ -1256,7 +1272,7 @@ export default function HybridDriverPage() {
                 </div>
                 <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 text-center">
                   <p className="text-xs font-bold text-gray-400 uppercase">Repasse Motorista</p>
-                  <p className="text-2xl font-black text-gray-800 mt-2">
+                  <p className="text-2xl font-black text-slate-900 placeholder:text-slate-400 mt-2">
                     {hideFinancials ? 'R$ ••••••' : `R$ ${driverNetEarn.toFixed(2)}`}
                   </p>
                 </div>
@@ -1268,7 +1284,7 @@ export default function HybridDriverPage() {
 
               <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 space-y-4">
                 <div className="flex justify-between items-center border-b pb-3">
-                  <h3 className="text-lg font-bold text-gray-800">🚦 Corridas em Andamento ({activeInProgressTrips.length})</h3>
+                  <h3 className="text-lg font-bold text-slate-900 placeholder:text-slate-400">🚦 Corridas em Andamento ({activeInProgressTrips.length})</h3>
                   <span className="text-xs font-bold bg-amber-100 text-amber-800 px-3 py-1 rounded-full">Tempo Real</span>
                 </div>
 
@@ -1294,7 +1310,7 @@ export default function HybridDriverPage() {
                                 {t.status}
                               </span>
                             </td>
-                            <td className="p-3 font-bold text-gray-800">{t.passenger_name || 'Passageiro'}</td>
+                            <td className="p-3 font-bold text-slate-900 placeholder:text-slate-400">{t.passenger_name || 'Passageiro'}</td>
                             <td className="p-3 font-semibold text-indigo-700">{t.driver_name || 'Aguardando aceite'}</td>
                             <td className="p-3 text-gray-600 max-w-xs truncate">{t.origin_address} ➔ {t.destination_address}</td>
                             <td className="p-3 font-black text-emerald-600">R$ {Number(t.fare_amount || 0).toFixed(2)}</td>
@@ -1311,7 +1327,7 @@ export default function HybridDriverPage() {
           {crmTab === 'drivers' && (
             <div className="bg-white rounded-3xl shadow-sm p-6 border border-gray-200 space-y-6">
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-4 gap-3">
-                <h2 className="text-lg font-bold text-gray-800">🚖 Gerenciamento de Motoristas</h2>
+                <h2 className="text-lg font-bold text-slate-900 placeholder:text-slate-400">🚖 Gerenciamento de Motoristas</h2>
                 <div className="flex flex-wrap gap-1 bg-gray-100 p-1.5 rounded-xl text-xs font-bold">
                   <button onClick={() => setDriverFilterTab('all')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'all' ? 'bg-white shadow text-gray-900' : 'text-gray-500'}`}>Todos</button>
                   <button onClick={() => setDriverFilterTab('online')} className={`px-3 py-1.5 rounded-lg cursor-pointer ${driverFilterTab === 'online' ? 'bg-white shadow text-emerald-600' : 'text-gray-500'}`}>Online</button>
@@ -1340,7 +1356,7 @@ export default function HybridDriverPage() {
                       return (
                         <tr key={d.id} className={d.is_blocked ? 'bg-red-50/40' : ''}>
                           <td className="p-3">
-                            <p className="font-bold text-gray-800">{d.name || d.full_name || 'Motorista'}</p>
+                            <p className="font-bold text-slate-900 placeholder:text-slate-400">{d.name || d.full_name || 'Motorista'}</p>
                             <p className="text-[11px] text-gray-500">{d.phone} • {d.email}</p>
                             <p className="text-[10px] text-indigo-600 font-bold mt-0.5">{drvCompleted.length} corridas • {hideFinancials ? 'R$ ••••' : `R$ ${drvRevenue.toFixed(2)}`}</p>
                           </td>
@@ -1378,7 +1394,7 @@ export default function HybridDriverPage() {
           {crmTab === 'trips' && (
             <div className="bg-white rounded-3xl shadow-sm p-6 border border-gray-200 space-y-4">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b pb-3 gap-2">
-                <h2 className="text-lg font-bold text-gray-800">📋 Relatório de Corridas ({periodAndDriverFilteredTrips.length})</h2>
+                <h2 className="text-lg font-bold text-slate-900 placeholder:text-slate-400">📋 Relatório de Corridas ({periodAndDriverFilteredTrips.length})</h2>
                 <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full">
                   Concluídas no filtro: {completedFilteredTrips.length} • {hideFinancials ? 'R$ ••••••' : `R$ ${totalRevenue.toFixed(2)}`}
                 </span>
@@ -1399,7 +1415,7 @@ export default function HybridDriverPage() {
                     {periodAndDriverFilteredTrips.map((t) => (
                       <tr key={t.id}>
                         <td className="p-3 text-gray-500 whitespace-nowrap">{t.created_at ? new Date(t.created_at).toLocaleDateString('pt-BR') : '-'}</td>
-                        <td className="p-3 font-bold text-gray-800">{t.passenger_name}</td>
+                        <td className="p-3 font-bold text-slate-900 placeholder:text-slate-400">{t.passenger_name}</td>
                         <td className="p-3 text-gray-600 max-w-xs truncate">{t.origin_address} ➔ {t.destination_address}</td>
                         <td className="p-3 text-gray-600">{t.driver_name || 'Não atribuído'}</td>
                         <td className="p-3 font-bold text-emerald-600">{`R$ ${Number(t.fare_amount || 0).toFixed(2)}`}</td>
@@ -1414,7 +1430,7 @@ export default function HybridDriverPage() {
 
           {crmTab === 'settings' && (
             <div className="bg-white rounded-3xl shadow-sm p-6 border border-gray-200 space-y-6">
-              <h2 className="text-lg font-bold text-gray-800 border-b pb-2">⚙️ Parâmetros Globais & Lógica de Cálculo</h2>
+              <h2 className="text-lg font-bold text-slate-900 placeholder:text-slate-400 border-b pb-2">⚙️ Parâmetros Globais & Lógica de Cálculo</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-4">
                   <div>
@@ -1442,7 +1458,7 @@ export default function HybridDriverPage() {
               <div className="border-t pt-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-base font-extrabold text-gray-800">💳 Créditos do Motorista & Regra de Taxa por Corrida</h3>
+                    <h3 className="text-base font-extrabold text-slate-900 placeholder:text-slate-400">💳 Créditos do Motorista & Regra de Taxa por Corrida</h3>
                     <p className="text-xs text-gray-500">Saldo mínimo de R$ 1,50 para aceitar corridas. Escolha a taxa ativa (Valor Fixo como padrão principal ou Percentual como padrão secundário).</p>
                   </div>
                   <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
@@ -1535,7 +1551,7 @@ export default function HybridDriverPage() {
           <div className="bg-white rounded-3xl p-8 max-w-sm w-full text-center space-y-5 shadow-2xl border-4 border-red-600">
             <div className="text-7xl">🛑</div>
             <h2 className="text-2xl font-black text-red-700 uppercase tracking-tight">CORRIDA CANCELADA!</h2>
-            <p className="text-gray-800 font-bold text-base">{cancellationAlert}</p>
+            <p className="text-slate-900 placeholder:text-slate-400 font-bold text-base">{cancellationAlert}</p>
             <button onClick={() => setCancellationAlert(null)} className="w-full bg-red-600 text-white font-black py-4 rounded-2xl cursor-pointer">Entendido / Voltar à Praça</button>
           </div>
         </div>
@@ -1595,7 +1611,7 @@ export default function HybridDriverPage() {
           <section className="bg-white rounded-3xl shadow-lg p-6 border border-gray-200 space-y-5">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b pb-3 gap-2">
               <div>
-                <h2 className="text-lg font-black text-gray-800">📊 Meus Ganhos & Corridas</h2>
+                <h2 className="text-lg font-black text-slate-900 placeholder:text-slate-400">📊 Meus Ganhos & Corridas</h2>
                 <p className="text-xs text-gray-500">Resumo diário, semanal, mensal e anual exclusivo de {user?.name || 'Motorista'}</p>
               </div>
               <button
@@ -1666,7 +1682,7 @@ export default function HybridDriverPage() {
                       {filtered.map((trip: any) => (
                         <div key={trip.id} className="p-3.5 rounded-2xl border bg-gray-50/70 flex justify-between items-center gap-3 text-xs">
                           <div className="space-y-0.5 min-w-0">
-                            <p className="font-bold text-gray-800 truncate">
+                            <p className="font-bold text-slate-900 placeholder:text-slate-400 truncate">
                               {trip.passenger_name || 'Passageiro'} • <span className="text-gray-400 font-normal">{trip.created_at ? new Date(trip.created_at).toLocaleString('pt-BR') : ''}</span>
                             </p>
                             <p className="text-gray-600 truncate">📍 {trip.origin_address}</p>
@@ -1709,7 +1725,7 @@ export default function HybridDriverPage() {
           </div>
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
             <p className="text-[10px] font-bold text-gray-400 uppercase">Corridas</p>
-            <p className="text-lg font-black text-gray-800 mt-0.5">{completedTripsCount}</p>
+            <p className="text-lg font-black text-slate-900 placeholder:text-slate-400 mt-0.5">{completedTripsCount}</p>
           </div>
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
             <p className="text-[10px] font-bold text-gray-400 uppercase">Meu Saldo</p>
@@ -1724,7 +1740,7 @@ export default function HybridDriverPage() {
             <div className="flex justify-between items-start border-b pb-3">
               <div>
                 <span className="bg-blue-100 text-blue-800 text-xs font-black px-3 py-1 rounded-full uppercase">Etapa: {activeTrip.status}</span>
-                <h2 className="text-xl font-bold text-gray-800 mt-2">Passageiro: {activeTrip.passenger_name || 'Passageiro'}</h2>
+                <h2 className="text-xl font-bold text-slate-900 placeholder:text-slate-400 mt-2">Passageiro: {activeTrip.passenger_name || 'Passageiro'}</h2>
                 <p className="text-xs text-amber-600 font-bold mt-1">⭐ Avaliação do Passageiro: 5.0</p>
               </div>
               <div className="text-right">
@@ -1864,7 +1880,7 @@ export default function HybridDriverPage() {
           isOnline && (
             <section className="bg-white rounded-3xl shadow-lg p-6 space-y-4">
               <div className="flex justify-between items-center border-b pb-3">
-                <h2 className="text-lg font-bold text-gray-800">Corridas Disponíveis na Praça</h2>
+                <h2 className="text-lg font-bold text-slate-900 placeholder:text-slate-400">Corridas Disponíveis na Praça</h2>
                 <span className="text-xs font-bold bg-blue-100 text-blue-700 px-3 py-1 rounded-full">{pendingTrips.length} chamadas</span>
               </div>
               {pendingTrips.length === 0 ? (
@@ -1889,7 +1905,7 @@ export default function HybridDriverPage() {
                         <div className="flex justify-between items-start">
                           <div>
                             <p className="text-xs text-gray-400 uppercase font-bold">Passageiro</p>
-                            <p className="text-base font-bold text-gray-800">{trip.passenger_name}</p>
+                            <p className="text-base font-bold text-slate-900 placeholder:text-slate-400">{trip.passenger_name}</p>
                             <p className="text-xs text-amber-600 font-bold mt-0.5">⭐ Avaliação: 5.0</p>
                           </div>
                           <div className="text-right">
