@@ -29,7 +29,7 @@ async function sendTelegramMessage(chatId: string | number, text: string, replyM
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { tripId, action, driverName, vehicleModel, vehiclePlate, finalFare, driverId, feeConfig } = body;
+    const { tripId, action, driverName, driverPhone, driverEmail, vehicleModel, vehiclePlate, finalFare, driverId, feeConfig } = body;
 
     if (!tripId || !action) {
       return NextResponse.json({ error: 'Parâmetros insuficientes' }, { status: 400 });
@@ -168,24 +168,41 @@ export async function POST(request: Request) {
         ? Number(((fareVal * percentVal) / 100).toFixed(2))
         : Number(fixedVal.toFixed(2));
 
-      let drvQuery = supabase.from('drivers').select('id, name, balance');
+      let drvRow: any = null;
       if (driverId) {
-        drvQuery = drvQuery.eq('id', driverId);
-      } else {
-        const targetName = driverName || tripObj.driver_name;
-        if (targetName) {
-          drvQuery = drvQuery.eq('name', targetName);
+        const { data } = await supabase.from('drivers').select('id, name, full_name, phone, email, balance').eq('id', driverId).maybeSingle();
+        drvRow = data;
+      }
+      if (!drvRow) {
+        const targetName = (driverName || tripObj.driver_name || '').trim();
+        const cleanPhone = String(driverPhone || '').replace(/\D/g, '');
+        const cleanEmail = String(driverEmail || '').trim().toLowerCase();
+        const { data: allDrivers } = await supabase.from('drivers').select('id, name, full_name, phone, email, balance');
+        if (Array.isArray(allDrivers)) {
+          drvRow = allDrivers.find((d: any) => {
+            const dName = String(d.name || d.full_name || '').trim().toLowerCase();
+            const dPhone = String(d.phone || '').replace(/\D/g, '');
+            const dEmail = String(d.email || '').trim().toLowerCase();
+            return (
+              (cleanPhone && dPhone && dPhone === cleanPhone) ||
+              (cleanEmail && dEmail && dEmail === cleanEmail) ||
+              (targetName && dName && dName === targetName.toLowerCase())
+            );
+          }) || null;
         }
       }
 
-      const { data: drvRow } = await drvQuery.maybeSingle();
       if (drvRow) {
         const currentBal = Number(drvRow.balance ?? 0);
         newBalance = Number((currentBal - feeDeducted).toFixed(2));
-        await supabase
+        const { error: balErr } = await supabase
           .from('drivers')
           .update({ balance: newBalance })
           .eq('id', drvRow.id);
+        if (balErr) {
+          console.error('Erro ao debitar saldo do motorista:', balErr);
+          newBalance = null;
+        }
       }
     }
 

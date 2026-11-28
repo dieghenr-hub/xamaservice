@@ -867,6 +867,10 @@ export default function HybridDriverPage() {
   async function handleCompleteTrip() {
     if (!activeTrip) return;
     setActiveTrip((prev: any) => ({ ...prev, status: 'COMPLETED' }));
+    const resolvedPhone = user?.phone || (user?.type === 'admin' ? '34991590329' : '');
+    const resolvedEmail = user?.email || (user?.type === 'admin' ? 'dieghenr@hotmail.com' : '');
+    const resolvedName = user?.name || activeTrip.driver_name || (user?.type === 'admin' ? 'Diego Henrique' : '');
+
     try {
       const res = await fetch('/api/trips/status', {
         method: 'POST',
@@ -875,18 +879,37 @@ export default function HybridDriverPage() {
           tripId: activeTrip.id,
           action: 'COMPLETE_TRIP',
           finalFare: activeTrip.fare_amount,
-          driverId: user?.id,
-          driverName: user?.name || activeTrip.driver_name,
+          driverId: user?.id || null,
+          driverName: resolvedName,
+          driverPhone: resolvedPhone,
+          driverEmail: resolvedEmail,
           feeConfig
         })
       });
       const data = await res.json().catch(() => null);
       if (data && typeof data.newBalance === 'number' && !Number.isNaN(data.newBalance)) {
         setUser((prev: any) => prev ? { ...prev, balance: data.newBalance } : prev);
-      } else if (user?.id) {
-        const { data: freshDrv } = await supabase.from('drivers').select('balance').eq('id', user.id).maybeSingle();
-        if (freshDrv && freshDrv.balance !== undefined) {
-          setUser((prev: any) => prev ? { ...prev, balance: Number(freshDrv.balance || 0) } : prev);
+      } else {
+        const fareVal = Number(activeTrip.fare_amount ?? 11.49);
+        const feeToDeduct = feeConfig.activeMode === 'percent'
+          ? Number(((fareVal * Number(feeConfig.percentFee ?? 10)) / 100).toFixed(2))
+          : Number(Number(feeConfig.fixedFee ?? 2).toFixed(2));
+
+        const { data: allDrivers } = await supabase.from('drivers').select('id, name, full_name, phone, email, balance');
+        const matched = Array.isArray(allDrivers) ? allDrivers.find((d: any) => {
+          if (user?.id && String(d.id) === String(user.id)) return true;
+          const p = String(d.phone || '').replace(/\D/g, '');
+          const e = String(d.email || '').trim().toLowerCase();
+          const n = String(d.name || d.full_name || '').trim().toLowerCase();
+          return (resolvedPhone && p === String(resolvedPhone).replace(/\D/g, '')) ||
+                 (resolvedEmail && e === resolvedEmail.toLowerCase()) ||
+                 (resolvedName && n === resolvedName.toLowerCase());
+        }) : null;
+
+        if (matched) {
+          const updatedBal = Number((Number(matched.balance ?? 0) - feeToDeduct).toFixed(2));
+          await supabase.from('drivers').update({ balance: updatedBal }).eq('id', matched.id);
+          setUser((prev: any) => prev ? { ...prev, balance: updatedBal } : prev);
         }
       }
     } catch (err) {}
