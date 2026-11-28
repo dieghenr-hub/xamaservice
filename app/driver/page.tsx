@@ -204,7 +204,7 @@ export default function HybridDriverPage() {
       try {
         const { data: allDrivers } = await supabase
           .from('drivers')
-          .select('id, name, phone, email, balance, is_blocked, is_approved, created_at')
+          .select('id, name, phone, email, vehicle_model, vehicle_plate, balance, is_blocked, is_approved, created_at')
           .order('created_at', { ascending: false });
         if (!active || !Array.isArray(allDrivers) || allDrivers.length === 0) return;
 
@@ -212,34 +212,44 @@ export default function HybridDriverPage() {
         const cleanEmail = String(user.email || (user.type === 'admin' ? 'dieghenr@hotmail.com' : '')).trim().toLowerCase();
         const cleanName = String(user.name || (user.type === 'admin' ? 'Diego Henrique' : '')).trim().toLowerCase();
 
-        const byId = user.id ? allDrivers.filter((d: any) => String(d.id) === String(user.id)) : [];
-        const byContact = allDrivers.filter((d: any) => {
-          const p = String(d.phone || '').replace(/\D/g, '');
-          const e = String(d.email || '').trim().toLowerCase();
-          const n = String(d.name || '').trim().toLowerCase();
-          const phoneMatch = cleanPhone && p && (p === cleanPhone || p.endsWith(cleanPhone) || cleanPhone.endsWith(p));
-          const emailMatch = cleanEmail && e && e === cleanEmail;
-          const nameMatch = !phoneMatch && !emailMatch && cleanName && n && n.includes('diego henrique');
-          return Boolean(phoneMatch || emailMatch || nameMatch);
-        });
+        const targetId = user.id || (user.type === 'admin' ? '1c789eee-7aa8-4929-b728-5c33bfb71d03' : '');
+        const targetEmail = String(user.email || (user.type === 'admin' ? 'dieghenr@hotmail.com' : '')).trim().toLowerCase();
+        const targetPhone = String(user.phone || '').replace(/\D/g, '');
 
-        const candidates = byContact.length > 0 ? byContact : byId;
-        if (candidates.length === 0) return;
+        const matchedDriver =
+          (targetId ? allDrivers.find((d: any) => String(d.id) === String(targetId)) : null) ||
+          (targetEmail ? allDrivers.find((d: any) => String(d.email || '').trim().toLowerCase() === targetEmail) : null) ||
+          (targetPhone ? allDrivers.find((d: any) => String(d.phone || '').replace(/\D/g, '') === targetPhone) : null) ||
+          null;
 
-        const chosen = candidates.reduce((best: any, cur: any) => {
-          const curBal = Number(cur.balance ?? 0);
-          const bestBal = Number(best?.balance ?? -Infinity);
-          if (curBal !== bestBal) return curBal > bestBal ? cur : best;
-          return best;
-        }, candidates[0]);
+        if (!matchedDriver) return;
 
-        const resolvedBal = Number(chosen?.balance ?? 0);
+        const resolvedBal = Number(matchedDriver.balance ?? 0);
         setUser((prev: any) => {
           if (!prev) return prev;
           const prevBal = Number(prev.balance ?? 0);
-          if (prevBal === resolvedBal) return prev;
-          return { ...prev, balance: resolvedBal };
-        });
+          const nextVehicleModel = prev.vehicleModel || ((matchedDriver as any).vehicle_model) || (prev.type === 'admin' ? 'Fiat Palio Attractive 1.4 Branco' : prev.vehicleModel);
+          const nextVehiclePlate = prev.vehiclePlate || ((matchedDriver as any).vehicle_plate) || (prev.type === 'admin' ? 'PVW8C38' : prev.vehiclePlate);
+          const nextId = prev.id || matchedDriver.id;
+          const nextPhone = prev.phone || matchedDriver.phone;
+          if (
+            prevBal === resolvedBal &&
+            prev.vehicleModel === nextVehicleModel &&
+            prev.vehiclePlate === nextVehiclePlate &&
+            prev.id === nextId &&
+            prev.phone === nextPhone
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            id: nextId,
+            phone: nextPhone,
+            vehicleModel: nextVehicleModel,
+            vehiclePlate: nextVehiclePlate,
+            balance: resolvedBal
+          };
+        });
       } catch (e) {}
     };
     syncDriverBalance();
@@ -1198,7 +1208,24 @@ export default function HybridDriverPage() {
           </div>
           <div className="space-y-4">
             <button onClick={() => setAdminSubView('crm')} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold py-4 rounded-2xl shadow-lg transition-all cursor-pointer text-base">📊 Central CRM Profissional</button>
-            <button onClick={() => setAdminSubView('driver')} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold py-4 rounded-2xl shadow-lg transition-all cursor-pointer text-base">🚖 Visualizar Praça de Motoristas</button>
+            <button onClick={async () => {
+              const { data: diegoDrv } = await supabase
+                .from('drivers')
+                .select('*')
+                .or('id.eq.1c789eee-7aa8-4929-b728-5c33bfb71d03,email.eq.dieghenr@hotmail.com')
+                .maybeSingle();
+              setUser((prev: any) => prev ? {
+                ...prev,
+                id: diegoDrv?.id || '1c789eee-7aa8-4929-b728-5c33bfb71d03',
+                name: diegoDrv?.name || 'Diego Henrique da Silva',
+                email: diegoDrv?.email || 'dieghenr@hotmail.com',
+                phone: diegoDrv?.phone || '34991590329',
+                vehicleModel: diegoDrv?.vehicle_model || 'Fiat Palio Attractive 1.4 Branco',
+                vehiclePlate: diegoDrv?.vehicle_plate || 'PVW8C38',
+                balance: Number(diegoDrv?.balance ?? prev.balance ?? 0)
+              } : prev);
+              setAdminSubView('driver');
+            }} className="w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold py-4 rounded-2xl shadow-lg transition-all cursor-pointer text-base">🚖 Visualizar Praça de Motoristas</button>
             <button onClick={() => setAdminSubView('change_password')} className="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold py-3.5 rounded-2xl transition-all cursor-pointer text-sm">🔐 Alterar Senha ADM</button>
           </div>
           <div className="text-center border-t pt-4">
