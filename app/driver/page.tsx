@@ -2014,7 +2014,17 @@ export default function HybridDriverPage() {
                 <h2 className="text-lg font-bold text-slate-900 placeholder:text-slate-400">Corridas Disponíveis na Praça</h2>
                 <span className="text-xs font-bold bg-blue-100 text-blue-700 px-3 py-1 rounded-full">{pendingTrips.length} chamadas</span>
               </div>
-              {pendingTrips.length === 0 ? (
+              {Number(user?.balance ?? 0) < Number(feeConfig?.minBalance ?? 1.5) ? (
+                <div className="text-center py-7 px-4 space-y-2 bg-amber-50 border border-amber-200 rounded-2xl">
+                  <div className="text-3xl">⚠️</div>
+                  <p className="text-amber-900 font-extrabold text-sm">
+                    Saldo insuficiente para receber corridas (mínimo R$ {Number(feeConfig?.minBalance ?? 1.5).toFixed(2).replace('.', ',')}).
+                  </p>
+                  <p className="text-amber-800 text-xs font-medium">
+                    Seu saldo atual é R$ {Number(user?.balance ?? 0).toFixed(2).replace('.', ',')}. Recomendamos carregar o saldo para voltar a receber solicitações.
+                  </p>
+                </div>
+              ) : pendingTrips.length === 0 ? (
                 <div className="text-center py-8 space-y-2">
                   <div className="text-3xl">🔍</div>
                   <p className="text-gray-500 font-medium text-sm">Aguardando solicitações no leilão...</p>
