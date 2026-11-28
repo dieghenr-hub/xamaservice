@@ -639,7 +639,10 @@ export default function HybridDriverPage() {
   async function fetchTrips() {
     if (activeTrip) return;
 
-    if (isOnline) {
+    const minRequiredBalance = Number(feeConfig?.minBalance ?? 1.5);
+    const hasSufficientBalance = Number(user?.balance ?? 0) >= minRequiredBalance;
+
+    if (isOnline && hasSufficientBalance) {
       const { data: pendingData } = await supabase.from('trips').select('*').eq('status', 'PENDING').order('created_at', { ascending: false });
       if (pendingData) {
         const now = new Date().getTime();
@@ -724,7 +727,8 @@ export default function HybridDriverPage() {
   }
 
   async function handleAcceptTrip(tripId: string) {
-    if (user?.balance !== undefined && Number(user.balance) < 0) {
+    const minRequiredBalance = Number(feeConfig?.minBalance ?? 1.5);
+    if (Number(user?.balance ?? 0) < minRequiredBalance) {
       alert('🛑 Seu saldo está negativo! Regularize com a administração.');
       return;
     }
