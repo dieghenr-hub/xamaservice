@@ -250,6 +250,14 @@ export default function HybridDriverPage() {
             balance: resolvedBal
           };
         });
+        const minReq = Number(feeConfig?.minBalance ?? 1.5);
+        if (resolvedBal < minReq && isOnline) {
+          setIsOnline(false);
+          if (typeof window !== 'undefined') localStorage.setItem('xamacar_driver_online', 'false');
+          if (matchedDriver.id) {
+            await supabase.from('drivers').update({ is_online: false }).eq('id', matchedDriver.id);
+          }
+        }
       } catch (e) {}
     };
     syncDriverBalance();
@@ -400,7 +408,7 @@ export default function HybridDriverPage() {
     setTodayEarnings(sumToday);
   }
   useEffect(() => {
-    if (user?.name && user?.type !== 'admin') {
+    if (user?.name && (user?.type !== 'admin' || adminSubView === 'driver')) {
       fetchDriverHistory();
     }
   }, [user, activeTrip]);
@@ -1850,17 +1858,17 @@ export default function HybridDriverPage() {
         <section className="grid grid-cols-3 gap-3">
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
             <p className="text-[10px] font-bold text-gray-400 uppercase">Ganhos Hoje</p>
-            <p className="text-lg font-black text-emerald-600 mt-0.5">
+            <p className="text-base sm:text-lg font-black text-emerald-600 mt-0.5 whitespace-nowrap">
               {hideFinancials ? 'R$ ••••••' : `R$ ${todayEarnings.toFixed(2)}`}
             </p>
           </div>
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
             <p className="text-[10px] font-bold text-gray-400 uppercase">Corridas</p>
-            <p className="text-lg font-black text-slate-900 placeholder:text-slate-400 mt-0.5">{completedTripsCount}</p>
+            <p className="text-base sm:text-lg font-black text-slate-900 mt-0.5 whitespace-nowrap">{completedTripsCount}</p>
           </div>
           <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 text-center">
             <p className="text-[10px] font-bold text-gray-400 uppercase">Meu Saldo</p>
-            <p className={`text-lg font-black mt-0.5 ${Number(user.balance || 0) < 0 ? 'text-red-600' : 'text-indigo-600'}`}>
+            <p className={`text-base sm:text-lg font-black mt-0.5 whitespace-nowrap ${Number(user.balance || 0) < 0 ? 'text-red-600' : 'text-indigo-600'}`}>
               {hideFinancials ? 'R$ ••••••' : `R$ ${Number(user.balance || 0).toFixed(2)}`}
             </p>
           </div>
