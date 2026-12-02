@@ -74,6 +74,7 @@ export default function HybridDriverPage() {
 
   const [driverLocation, setDriverLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [pendingTrips, setPendingTrips] = useState<any[]>([]);
+  const [gpsChooserTarget, setGpsChooserTarget] = useState<'origin' | 'destination' | null>(null);
   const [rejectedTripIds, setRejectedTripIds] = useState<string[]>([]);
   const [activeTrip, setActiveTrip] = useState<any>(() => {
     if (typeof window !== 'undefined') {
@@ -494,6 +495,87 @@ export default function HybridDriverPage() {
   }
 
   useEffect(() => {
+    const isDriverSession = Boolean(isMounted && user && (user.type === 'driver' || (user.type === 'admin' && adminSubView === 'driver')));
+    if (!isDriverSession) return;
+    let cancelled = false;
+
+    const syncActiveTripFromDb = async () => {
+      try {
+        const { data: activeRows } = await supabase
+          .from('trips')
+          .select('*')
+          .in('status', ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'])
+          .order('updated_at', { ascending: false })
+          .limit(20);
+
+        if (cancelled || !Array.isArray(activeRows)) return;
+
+        const norm = (v: any) => String(v || '').trim().toLowerCase();
+        const userIdStr = user?.id ? String(user.id).trim() : '';
+        const userNameNorm = norm(user?.name);
+        const userEmailNorm = norm(user?.email);
+        const userPhoneNorm = String(user?.phone || '').replace(/\D/g, '');
+
+        const mine = activeRows.find((t: any) => {
+          const matchId = userIdStr && t.driver_id && String(t.driver_id).trim() === userIdStr;
+          const matchName = userNameNorm && norm(t.driver_name) === userNameNorm;
+          const matchEmail = userEmailNorm && t.driver_email && norm(t.driver_email) === userEmailNorm;
+          const matchPhone = userPhoneNorm && t.driver_phone && String(t.driver_phone).replace(/\D/g, '') === userPhoneNorm;
+          return Boolean(matchId || matchName || matchEmail || matchPhone);
+        });
+
+        if (mine) {
+          setActiveTrip((prev: any) => {
+            if (prev && prev.id === mine.id) {
+              return {
+                ...prev,
+                ...mine,
+                step_state: prev.step_state || (mine.status === 'ACCEPTED' ? 'ACCEPTED' : prev.step_state),
+                frozen_pickup_km: typeof prev.frozen_pickup_km === 'number' ? prev.frozen_pickup_km : prev.frozen_pickup_km,
+                frozen_value_per_km: typeof prev.frozen_value_per_km === 'number' ? prev.frozen_value_per_km : prev.frozen_value_per_km
+              };
+            }
+            return {
+              ...mine,
+              step_state: mine.status === 'ACCEPTED' ? 'ACCEPTED' : undefined
+            };
+          });
+        } else if (activeTrip?.id) {
+          const { data: currentTripCheck } = await supabase
+            .from('trips')
+            .select('status, passenger_name')
+            .eq('id', activeTrip.id)
+            .maybeSingle();
+
+          if (!cancelled && currentTripCheck && ['COMPLETED', 'CANCELLED'].includes(String(currentTripCheck.status || '').toUpperCase())) {
+            if (String(currentTripCheck.status || '').toUpperCase() === 'CANCELLED') {
+              handleTripCancelledByPassenger(currentTripCheck.passenger_name || activeTrip.passenger_name);
+            } else {
+              setActiveTrip(null);
+              if (typeof window !== 'undefined') localStorage.removeItem('xamacar_active_trip');
+            }
+          }
+        }
+      } catch (e) {}
+    };
+
+    syncActiveTripFromDb();
+    const timer = setInterval(syncActiveTripFromDb, 3000);
+    const onFocus = () => syncActiveTripFromDb();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onFocus);
+    }
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onFocus);
+      }
+    };
+  }, [isMounted, user?.id, user?.name, user?.email, user?.phone, user?.type, adminSubView, activeTrip?.id]);
+
+  useEffect(() => {
     if (!activeTrip?.id) return;
     const tripId = activeTrip.id;
     const verifyTripStatus = async () => {
@@ -888,6 +970,56 @@ export default function HybridDriverPage() {
   function getOriginGpsUrl() {
     if (!activeTrip) return '#';
     return buildExactMapsNavigationUrl(activeTrip.origin_lat, activeTrip.origin_lon, activeTrip.origin_address);
+  }
+
+  function getNavigationTargetInfo(target: 'origin' | 'destination') {
+    if (!activeTrip) return null;
+    const isOrigin = target === 'origin';
+    const lat = Number(isOrigin ? activeTrip.origin_lat : activeTrip.destination_lat);
+    const lon = Number(isOrigin ? activeTrip.origin_lon : activeTrip.destination_lon);
+    const rawAddr = String(isOrigin ? (activeTrip.origin_address || '') : (activeTrip.destination_address || '')).trim();
+    const hasCoords = !isNaN(lat) && !isNaN(lon) && lat !== 0 && lon !== 0;
+
+    let cleanAddr = rawAddr
+      .replace(/,?\s*Patos de Minas.*$/i, '')
+      .replace(/,?\s*MG\b.*$/i, '')
+      .replace(/,?\s*Brasil\b.*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const fullAddress = cleanAddr ? `${cleanAddr}, Patos de Minas - MG, 38700-000, Brasil` : '';
+    return { hasCoords, lat, lon, fullAddress };
+  }
+
+  function openNavigationApp(appChoice: 'maps' | 'waze', target: 'origin' | 'destination') {
+    const info = getNavigationTargetInfo(target);
+    if (!info) return;
+
+    if (target === 'origin' && activeTrip?.status === 'ACCEPTED') {
+      setActiveTrip((prev: any) => prev ? { ...prev, step_state: 'NAVIGATING_TO_PICKUP' } : prev);
+    }
+
+    let url = '';
+    if (appChoice === 'waze') {
+      if (info.hasCoords) {
+        url = `https://waze.com/ul?ll=${info.lat},${info.lon}&navigate=yes`;
+      } else if (info.fullAddress) {
+        url = `https://waze.com/ul?q=${encodeURIComponent(info.fullAddress)}&navigate=yes`;
+      }
+    } else {
+      if (info.hasCoords) {
+        url = `https://www.google.com/maps/dir/?api=1&destination=${info.lat},${info.lon}&travelmode=driving`;
+      } else if (info.fullAddress) {
+        url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(info.fullAddress)}&travelmode=driving`;
+      }
+    }
+
+    setGpsChooserTarget(null);
+    if (!url) return;
+
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
   }
 
   function getDestinationGpsUrl() {
@@ -1944,9 +2076,9 @@ export default function HybridDriverPage() {
 
             {activeTrip.status === 'ACCEPTED' && (
               <div className="space-y-3">
-                <a href={getOriginGpsUrl()} target="_blank" rel="noopener noreferrer" onClick={() => setActiveTrip({...activeTrip, step_state: 'NAVIGATING_TO_PICKUP'})} className="block w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-center py-4 rounded-2xl text-lg shadow-lg cursor-pointer">
+                <button type="button" onClick={() => setGpsChooserTarget('origin')} className="block w-full bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-center py-4 rounded-2xl text-lg shadow-lg cursor-pointer">
                   🧭 Ir ao Passageiro (Abrir GPS)
-                </a>
+                </button>
                 {activeTrip.step_state === 'NAVIGATING_TO_PICKUP' && (
                   <button onClick={handleArrivedAtOrigin} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-4 rounded-2xl text-lg shadow-lg cursor-pointer">
                     🙋‍♂️ Iniciar Embarque (Motorista Chegou)
@@ -1975,15 +2107,48 @@ export default function HybridDriverPage() {
 
             {activeTrip.status === 'IN_PROGRESS' && (
               <div className="space-y-3">
-                <a href={getDestinationGpsUrl()} target="_blank" rel="noopener noreferrer" className="block w-full bg-blue-600 hover:bg-blue-700 text-white text-center font-bold py-3 rounded-xl text-sm">
+                <button type="button" onClick={() => setGpsChooserTarget('destination')} className="block w-full bg-blue-600 hover:bg-blue-700 text-white text-center font-bold py-3 rounded-xl text-sm cursor-pointer">
                   🧭 Navegar para o Destino (GPS)
-                </a>
+                </button>
                 <button onClick={handleCompleteTrip} className="w-full bg-red-600 hover:bg-red-700 text-white font-extrabold py-4 rounded-2xl text-lg shadow-lg cursor-pointer">
                   🏁 Finalizar Corrida
                 </button>
                 <button onClick={handleDriverCancelActiveTrip} className="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold py-3 rounded-xl text-sm cursor-pointer">
                   ❌ Cancelar Corrida (Motorista)
                 </button>
+              </div>
+            )}
+
+            {gpsChooserTarget && (
+              <div className="bg-slate-900 text-white border border-slate-700 rounded-2xl p-4 space-y-3 shadow-xl">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black uppercase tracking-wide text-blue-300">
+                    🧭 Escolher App de Navegação ({gpsChooserTarget === 'origin' ? 'Passageiro' : 'Destino'})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setGpsChooserTarget(null)}
+                    className="text-xs text-slate-400 hover:text-white font-bold px-2 py-1 cursor-pointer"
+                  >
+                    Fechar
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openNavigationApp('maps', gpsChooserTarget)}
+                    className="bg-blue-600 hover:bg-blue-500 text-white font-extrabold py-3 px-3 rounded-xl text-xs shadow cursor-pointer"
+                  >
+                    🗺️ Google Maps (Rota)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openNavigationApp('waze', gpsChooserTarget)}
+                    className="bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold py-3 px-3 rounded-xl text-xs shadow cursor-pointer"
+                  >
+                    🚗 Waze (Rota)
+                  </button>
+                </div>
               </div>
             )}
 
