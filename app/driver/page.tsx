@@ -408,6 +408,42 @@ export default function HybridDriverPage() {
     setTodayEarnings(sumToday);
   }
   useEffect(() => {
+    let wakeLockSentinel: any = null;
+    let isCancelled = false;
+
+    const requestWakeLock = async () => {
+      if (isCancelled || !isOnline || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+        return;
+      }
+      try {
+        wakeLockSentinel = await (navigator as any).wakeLock.request('screen');
+      } catch (err) {
+        // Ignora silenciosamente se o sistema bloquear por economia de bateria ou falta de foco
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && isOnline) {
+        requestWakeLock();
+      }
+    };
+
+    if (isOnline) {
+      requestWakeLock();
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    return () => {
+      isCancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (wakeLockSentinel) {
+        wakeLockSentinel.release().catch(() => {});
+        wakeLockSentinel = null;
+      }
+    };
+  }, [isOnline]);
+
+  useEffect(() => {
     if (user?.name && (user?.type !== 'admin' || adminSubView === 'driver')) {
       fetchDriverHistory();
     }
