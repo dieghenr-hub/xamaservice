@@ -590,6 +590,8 @@ export default function HybridDriverPage() {
 
   const seenPendingTripIdsRef = useRef<Set<string>>(new Set());
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const resumeSyncTimerRef = useRef<any>(null);
+  const isResumingRef = useRef<boolean>(false);
 
   useEffect(() => {
     const unlockAudio = () => {
@@ -693,6 +695,44 @@ export default function HybridDriverPage() {
     setCancellationAlert(`O passageiro (${passengerName || 'Passageiro'}) CANCELOU a corrida!`);
     fetchTrips();
   }
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleResumeStability = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (resumeSyncTimerRef.current) clearTimeout(resumeSyncTimerRef.current);
+      resumeSyncTimerRef.current = setTimeout(() => {
+        if (isResumingRef.current) return;
+        isResumingRef.current = true;
+        try {
+          if (user && (user.type === 'driver' || adminSubView === 'driver') && !activeTrip) {
+            Promise.resolve(fetchTrips()).catch(() => {});
+          }
+        } catch (e) {
+        } finally {
+          setTimeout(() => {
+            isResumingRef.current = false;
+          }, 1200);
+        }
+      }, 800);
+    };
+
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      if (event && typeof event.preventDefault === 'function') {
+        event.preventDefault();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleResumeStability);
+    window.addEventListener('unhandledrejection', handleUnhandledRejection);
+
+    return () => {
+      if (resumeSyncTimerRef.current) clearTimeout(resumeSyncTimerRef.current);
+      document.removeEventListener('visibilitychange', handleResumeStability);
+      window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+    };
+  }, [user, adminSubView, activeTrip]);
 
   useEffect(() => {
     if (navigator.geolocation) {
