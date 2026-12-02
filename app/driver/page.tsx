@@ -995,10 +995,20 @@ export default function HybridDriverPage() {
     const info = getNavigationTargetInfo(target);
     if (!info) return '#';
 
+    const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
+
     if (appChoice === 'waze') {
+      if (isAndroid) {
+        if (info.hasCoords) return `intent://ul?ll=${info.lat},${info.lon}&navigate=yes#Intent;scheme=waze;package=com.waze;end`;
+        if (info.fullAddress) return `intent://ul?q=${encodeURIComponent(info.fullAddress)}&navigate=yes#Intent;scheme=waze;package=com.waze;end`;
+      }
       if (info.hasCoords) return `https://waze.com/ul?ll=${info.lat},${info.lon}&navigate=yes`;
       if (info.fullAddress) return `https://waze.com/ul?q=${encodeURIComponent(info.fullAddress)}&navigate=yes`;
     } else {
+      if (isAndroid) {
+        if (info.hasCoords) return `intent://maps.google.com/maps?daddr=${info.lat},${info.lon}&directionsmode=driving#Intent;scheme=https;package=com.google.android.apps.maps;end`;
+        if (info.fullAddress) return `intent://maps.google.com/maps?daddr=${encodeURIComponent(info.fullAddress)}&directionsmode=driving#Intent;scheme=https;package=com.google.android.apps.maps;end`;
+      }
       if (info.hasCoords) return `https://www.google.com/maps/dir/?api=1&destination=${info.lat},${info.lon}&travelmode=driving`;
       if (info.fullAddress) return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(info.fullAddress)}&travelmode=driving`;
     }
