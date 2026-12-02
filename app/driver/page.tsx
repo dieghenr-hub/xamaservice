@@ -991,32 +991,27 @@ export default function HybridDriverPage() {
     return { hasCoords, lat, lon, fullAddress };
   }
 
-  function openNavigationApp(appChoice: 'maps' | 'waze', target: 'origin' | 'destination') {
+  function getNavigationUrlForApp(appChoice: 'maps' | 'waze', target: 'origin' | 'destination'): string {
     const info = getNavigationTargetInfo(target);
-    if (!info) return;
+    if (!info) return '#';
 
+    if (appChoice === 'waze') {
+      if (info.hasCoords) return `https://waze.com/ul?ll=${info.lat},${info.lon}&navigate=yes`;
+      if (info.fullAddress) return `https://waze.com/ul?q=${encodeURIComponent(info.fullAddress)}&navigate=yes`;
+    } else {
+      if (info.hasCoords) return `https://www.google.com/maps/dir/?api=1&destination=${info.lat},${info.lon}&travelmode=driving`;
+      if (info.fullAddress) return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(info.fullAddress)}&travelmode=driving`;
+    }
+    return '#';
+  }
+
+  function openNavigationApp(appChoice: 'maps' | 'waze', target: 'origin' | 'destination') {
+    const url = getNavigationUrlForApp(appChoice, target);
     if (target === 'origin' && activeTrip?.status === 'ACCEPTED') {
       setActiveTrip((prev: any) => prev ? { ...prev, step_state: 'NAVIGATING_TO_PICKUP' } : prev);
     }
-
-    let url = '';
-    if (appChoice === 'waze') {
-      if (info.hasCoords) {
-        url = `https://waze.com/ul?ll=${info.lat},${info.lon}&navigate=yes`;
-      } else if (info.fullAddress) {
-        url = `https://waze.com/ul?q=${encodeURIComponent(info.fullAddress)}&navigate=yes`;
-      }
-    } else {
-      if (info.hasCoords) {
-        url = `https://www.google.com/maps/dir/?api=1&destination=${info.lat},${info.lon}&travelmode=driving`;
-      } else if (info.fullAddress) {
-        url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(info.fullAddress)}&travelmode=driving`;
-      }
-    }
-
     setGpsChooserTarget(null);
-    if (!url) return;
-
+    if (!url || url === '#') return;
     if (typeof window !== 'undefined') {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
@@ -2133,21 +2128,35 @@ export default function HybridDriverPage() {
                     Fechar
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => openNavigationApp('maps', gpsChooserTarget)}
-                    className="bg-blue-600 hover:bg-blue-500 text-white font-extrabold py-3 px-3 rounded-xl text-xs shadow cursor-pointer"
+                                <div className="grid grid-cols-2 gap-2.5">
+                  <a
+                    href={getNavigationUrlForApp('maps', gpsChooserTarget)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      if (gpsChooserTarget === 'origin' && activeTrip?.status === 'ACCEPTED') {
+                        setActiveTrip((prev: any) => prev ? { ...prev, step_state: 'NAVIGATING_TO_PICKUP' } : prev);
+                      }
+                      setGpsChooserTarget(null);
+                    }}
+                    className="bg-blue-600 hover:bg-blue-500 text-white font-extrabold py-3 px-3 rounded-xl text-xs shadow cursor-pointer text-center block"
                   >
                     🗺️ Google Maps (Rota)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openNavigationApp('waze', gpsChooserTarget)}
-                    className="bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold py-3 px-3 rounded-xl text-xs shadow cursor-pointer"
+                  </a>
+                  <a
+                    href={getNavigationUrlForApp('waze', gpsChooserTarget)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      if (gpsChooserTarget === 'origin' && activeTrip?.status === 'ACCEPTED') {
+                        setActiveTrip((prev: any) => prev ? { ...prev, step_state: 'NAVIGATING_TO_PICKUP' } : prev);
+                      }
+                      setGpsChooserTarget(null);
+                    }}
+                    className="bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold py-3 px-3 rounded-xl text-xs shadow cursor-pointer text-center block"
                   >
                     🚗 Waze (Rota)
-                  </button>
+                  </a>
                 </div>
               </div>
             )}
