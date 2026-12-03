@@ -1,5 +1,55 @@
 'use client';
 
+import React from 'react';
+
+class DriverErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch() {
+    // Evita tela de erro 500 estatica; permite recuperacao manual pelo motorista
+  }
+
+  handleReload = () => {
+    this.setState({ hasError: false });
+    if (typeof window !== 'undefined') {
+      window.location.reload();
+    }
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
+          <div className="max-w-sm w-full bg-slate-900 border border-slate-700 rounded-2xl p-6 text-center space-y-4 shadow-2xl">
+            <p className="text-base font-extrabold text-amber-300">Falha ao retomar o painel</p>
+            <p className="text-xs text-slate-300">
+              A conexão ou o aplicativo sofreu uma pausa em segundo plano. Toque abaixo para recarregar.
+            </p>
+            <button
+              type="button"
+              onClick={this.handleReload}
+              className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-3.5 px-4 rounded-xl text-sm shadow-lg cursor-pointer"
+            >
+              🔄 Recarregar
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 import { useState, useEffect , useRef} from 'react';
 import { createClient } from '@supabase/supabase-js';
 
@@ -75,6 +125,7 @@ export default function HybridDriverPage() {
   const [driverLocation, setDriverLocation] = useState<{ lat: number; lon: number } | null>(null);
   const [pendingTrips, setPendingTrips] = useState<any[]>([]);
   const [gpsChooserTarget, setGpsChooserTarget] = useState<'origin' | 'destination' | null>(null);
+  const [resumeLoadFailed, setResumeLoadFailed] = useState<boolean>(false);
   const [rejectedTripIds, setRejectedTripIds] = useState<string[]>([]);
   const [activeTrip, setActiveTrip] = useState<any>(() => {
     if (typeof window !== 'undefined') {
@@ -706,10 +757,14 @@ export default function HybridDriverPage() {
         if (isResumingRef.current) return;
         isResumingRef.current = true;
         try {
+          setResumeLoadFailed(false);
           if (user && (user.type === 'driver' || adminSubView === 'driver') && !activeTrip) {
-            Promise.resolve(fetchTrips()).catch(() => {});
+            Promise.resolve(fetchTrips()).catch(() => {
+              setResumeLoadFailed(true);
+            });
           }
         } catch (e) {
+          setResumeLoadFailed(true);
         } finally {
           setTimeout(() => {
             isResumingRef.current = false;
@@ -2149,6 +2204,24 @@ export default function HybridDriverPage() {
                 </button>
                 <button onClick={handleDriverCancelActiveTrip} className="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold py-3 rounded-xl text-sm cursor-pointer">
                   ❌ Cancelar Corrida (Motorista)
+                </button>
+              </div>
+            )}
+
+            {resumeLoadFailed && (
+              <div className="bg-amber-950/90 border border-amber-500/60 text-amber-100 rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-lg">
+                <span className="text-xs font-bold">
+                  Falha ao carregar dados após voltar do segundo plano.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResumeLoadFailed(false);
+                    if (typeof window !== 'undefined') window.location.reload();
+                  }}
+                  className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-3.5 py-2 rounded-xl text-xs shrink-0 cursor-pointer"
+                >
+                  🔄 Recarregar
                 </button>
               </div>
             )}
