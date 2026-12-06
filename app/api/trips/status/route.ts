@@ -129,7 +129,14 @@ export async function POST(request: Request) {
         const ratingKeyboard = { inline_keyboard: [[{ text: '⭐ 1', callback_data: `rate_${tripId}_1` }, { text: '⭐ 2', callback_data: `rate_${tripId}_2` }, { text: '⭐ 3', callback_data: `rate_${tripId}_3` }, { text: '⭐ 4', callback_data: `rate_${tripId}_4` }, { text: '⭐ 5', callback_data: `rate_${tripId}_5` }]] };
         await sendTelegramMessage(chatId, `🏁 <b>Viagem Finalizada com Sucesso!</b>\n\n💰 <b>Valor total a pagar:</b> R$ ${fare}\n\nPor favor, avalie o atendimento do motorista abaixo:`, ratingKeyboard);
       } else if (action === 'EXPIRED') {
-        await sendTelegramMessage(chatId, `⏳ <b>Solicitação Encerrada</b>\n\nConcluímos 3 ciclos de busca e nenhum motorista aceitou sua corrida no momento. Para tentar novamente, envie /start.`);
+        const retryKeyboard = {
+          inline_keyboard: [[{ text: '\uD83D\uDD04 Solicitar Novamente', callback_data: 'retry_' + tripId }]]
+        };
+        await sendTelegramMessage(
+          chatId,
+          '\u23F3 <b>Solicita\u00E7\u00E3o Encerrada</b>\n\nConclu\u00EDmos 3 ciclos de busca e nenhum motorista aceitou sua corrida no momento. Toque abaixo para solicitar novamente sem preencher origem e destino:',
+          retryKeyboard
+        );
       } else if (action === 'DRIVER_CANCEL') {
         await sendTelegramMessage(chatId, `❌ <b>O motorista cancelou a corrida.</b>\n\nPedimos desculpas pelo transtorno. Envie /start para solicitar uma nova corrida.`);
       }

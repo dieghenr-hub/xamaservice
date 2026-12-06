@@ -549,6 +549,58 @@ export async function POST(req: Request) {
       } else if (data === 'confirm_no') {
         await editTelegramMessage(chatId, messageId, '❌ Solicitação cancelada pelo passageiro. Envie /start para reiniciar.');
         userSessions.delete(chatId);
+            } else if (data.startsWith('retry_')) {
+        const prevTripId = data.replace('retry_', '');
+        const { data: prevTrip } = await supabase
+          .from('trips')
+          .select('*')
+          .eq('id', prevTripId)
+          .maybeSingle();
+
+        if (!prevTrip || !prevTrip.origin_address || !prevTrip.destination_address) {
+          await editTelegramMessage(
+            chatId,
+            messageId,
+            '\u26A0\uFE0F N\u00E3o foi poss\u00EDvel localizar os dados da corrida anterior. Envie /start para solicitar uma nova corrida.'
+          );
+        } else {
+          const retryPayload: any = {
+            passenger_name: prevTrip.passenger_name || callbackQuery.from?.first_name || 'Passageiro',
+            passenger_phone: prevTrip.passenger_phone || String(chatId),
+            passenger_chat_id: String(chatId),
+            origin_address: String(prevTrip.origin_address),
+            destination_address: String(prevTrip.destination_address),
+            origin_lat: prevTrip.origin_lat ?? null,
+            origin_lon: prevTrip.origin_lon ?? null,
+            fare_amount: Number(prevTrip.fare_amount ?? 11.49),
+            distance_km: Number(prevTrip.distance_km ?? 3.0),
+            status: 'PENDING',
+            created_at: new Date().toISOString()
+          };
+          if (prevTrip.destination_lon !== undefined && prevTrip.destination_lon !== null) {
+            retryPayload.destination_lon = prevTrip.destination_lon;
+          }
+
+          const { error: retryErr } = await supabase.from('trips').insert([retryPayload]).select();
+          if (retryErr) {
+            console.error('Erro ao reenviar corrida:', retryErr);
+            await editTelegramMessage(
+              chatId,
+              messageId,
+              '\u274C Erro ao reenviar a solicita\u00E7\u00E3o. Tente novamente em instantes.'
+            );
+          } else {
+            await editTelegramMessage(
+              chatId,
+              messageId,
+              '\u2705 <b>Nova solicita\u00E7\u00E3o enviada!</b>\n\n' +
+              '\uD83D\uDCCD <b>Origem:</b> ' + String(prevTrip.origin_address) + '\n' +
+              '\uD83C\uDFC1 <b>Destino:</b> ' + String(prevTrip.destination_address) + '\n' +
+              '\uD83D\uDCB0 <b>Valor estimado:</b> R$ ' + Number(prevTrip.fare_amount ?? 11.49).toFixed(2) + '\n\n' +
+              '\uD83D\uDD0D Buscando motorista dispon\u00EDvel...'
+            );
+          }
+        }
       } else if (data.startsWith('cancel_')) {
         const tripId = data.replace('cancel_', '');
         await supabase.from('trips').update({ status: 'CANCELLED' }).eq('id', tripId);
