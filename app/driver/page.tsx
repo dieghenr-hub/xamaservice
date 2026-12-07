@@ -53,9 +53,15 @@ class DriverErrorBoundary extends React.Component<
 import { useState, useEffect , useRef} from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://fqsgiqzeaelzvwjattnz.supabase.co';
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://fqsgiqzeaelzvwjattnz.requireSupabase().co';
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-const supabase = createClient(supabaseUrl, supabaseKey);
+const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+function requireSupabase() {
+if (!supabase) {
+throw new Error('Supabase nao configurado');
+}
+return supabase;
+}
 
 export default function HybridDriverPage() {
   const [isMounted, setIsMounted] = useState(false);
@@ -180,7 +186,7 @@ export default function HybridDriverPage() {
     let active = true;
     (async () => {
       try {
-        const { data } = await supabase
+        const { data } = await requireSupabase()
           .from('settings')
           .select('fee_mode, fixed_fee, percent_fee')
           .eq('id', 1)
@@ -254,7 +260,7 @@ export default function HybridDriverPage() {
     let active = true;
     const syncDriverBalance = async () => {
       try {
-        const { data: allDrivers } = await supabase
+        const { data: allDrivers } = await requireSupabase()
           .from('drivers')
           .select('id, name, phone, email, vehicle_model, vehicle_plate, balance, is_blocked, is_approved, created_at')
           .order('created_at', { ascending: false });
@@ -307,7 +313,7 @@ export default function HybridDriverPage() {
           setIsOnline(false);
           if (typeof window !== 'undefined') localStorage.setItem('xamacar_driver_online', 'false');
           if (matchedDriver.id) {
-            await supabase.from('drivers').update({ is_online: false }).eq('id', matchedDriver.id);
+            await requireSupabase().from('drivers').update({ is_online: false }).eq('id', matchedDriver.id);
           }
         }
       } catch (e) {}
@@ -331,7 +337,7 @@ export default function HybridDriverPage() {
     let active = true;
     const loadMessages = async () => {
       try {
-        const { data } = await supabase
+        const { data } = await requireSupabase()
           .from('trip_messages')
           .select('id, trip_id, sender_role, sender_name, message, created_at')
           .eq('trip_id', tripId)
@@ -343,7 +349,7 @@ export default function HybridDriverPage() {
     };
     loadMessages();
     const poll = setInterval(loadMessages, 3000);
-    const channel = supabase
+    const channel = requireSupabase()
       .channel(`trip_chat_${tripId}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'trip_messages', filter: `trip_id=eq.${tripId}` }, (payload: any) => {
         if (!active || !payload?.new) return;
@@ -353,7 +359,7 @@ export default function HybridDriverPage() {
     return () => {
       active = false;
       clearInterval(poll);
-      supabase.removeChannel(channel);
+      requireSupabase().removeChannel(channel);
     };
   }, [activeTrip?.id, activeTrip?.status]);
 
@@ -420,7 +426,7 @@ export default function HybridDriverPage() {
 
   async function fetchDriverHistory() {
     if (!user) return;
-    const { data, error } = await supabase
+    const { data, error } = await requireSupabase()
       .from('trips')
       .select('*')
       .order('created_at', { ascending: false })
@@ -502,20 +508,20 @@ export default function HybridDriverPage() {
   }, [user, activeTrip]);
 
   async function fetchCrmData() {
-    const { data: tripsData } = await supabase.from('trips').select('*').order('created_at', { ascending: false }).limit(200);
-    const { data: driversData } = await supabase.from('drivers').select('*').order('created_at', { ascending: false });
+    const { data: tripsData } = await requireSupabase().from('trips').select('*').order('created_at', { ascending: false }).limit(200);
+    const { data: driversData } = await requireSupabase().from('drivers').select('*').order('created_at', { ascending: false });
     
     setCrmTrips(tripsData || []);
     setCrmDrivers(driversData || []);
   }
 
   async function handleApproveDriver(driverId: string, approve: boolean) {
-    await supabase.from('drivers').update({ is_approved: approve, status: approve ? 'active' : 'pending' }).eq('id', driverId);
+    await requireSupabase().from('drivers').update({ is_approved: approve, status: approve ? 'active' : 'pending' }).eq('id', driverId);
     fetchCrmData();
   }
 
   async function handleToggleBlockDriver(driverId: string, currentBlocked: boolean) {
-    await supabase.from('drivers').update({ is_blocked: !currentBlocked }).eq('id', driverId);
+    await requireSupabase().from('drivers').update({ is_blocked: !currentBlocked }).eq('id', driverId);
     fetchCrmData();
   }
 
@@ -524,7 +530,7 @@ export default function HybridDriverPage() {
     if (val !== null) {
       const newBal = parseFloat(val);
       if (!isNaN(newBal)) {
-        await supabase.from('drivers').update({ balance: newBal }).eq('id', driverId);
+        await requireSupabase().from('drivers').update({ balance: newBal }).eq('id', driverId);
         fetchCrmData();
       }
     }
@@ -536,7 +542,7 @@ export default function HybridDriverPage() {
       alert('As senhas não coincidem!');
       return;
     }
-    const { error } = await supabase.from('admin_users').update({ password: newAdminPassword }).eq('cpf', user.cpf);
+    const { error } = await requireSupabase().from('admin_users').update({ password: newAdminPassword }).eq('cpf', user.cpf);
     if (!error) {
       alert('✅ Senha de administrador alterada com sucesso!');
       setAdminSubView('selector');
@@ -552,7 +558,7 @@ export default function HybridDriverPage() {
 
     const syncActiveTripFromDb = async () => {
       try {
-        const { data: activeRows } = await supabase
+        const { data: activeRows } = await requireSupabase()
           .from('trips')
           .select('*')
           .in('status', ['ACCEPTED', 'ARRIVED', 'IN_PROGRESS'])
@@ -592,7 +598,7 @@ export default function HybridDriverPage() {
             };
           });
         } else if (activeTrip?.id) {
-          const { data: currentTripCheck } = await supabase
+          const { data: currentTripCheck } = await requireSupabase()
             .from('trips')
             .select('status, passenger_name')
             .eq('id', activeTrip.id)
@@ -630,7 +636,7 @@ export default function HybridDriverPage() {
     if (!activeTrip?.id) return;
     const tripId = activeTrip.id;
     const verifyTripStatus = async () => {
-      const { data } = await supabase.from('trips').select('status, passenger_name').eq('id', tripId).maybeSingle();
+      const { data } = await requireSupabase().from('trips').select('status, passenger_name').eq('id', tripId).maybeSingle();
       if (data && data.status === 'CANCELLED') {
         handleTripCancelledByPassenger(data.passenger_name || activeTrip.passenger_name);
       }
@@ -864,7 +870,7 @@ export default function HybridDriverPage() {
     const hasSufficientBalance = Number(user?.balance ?? 0) >= minRequiredBalance;
 
     if (isOnline && hasSufficientBalance) {
-      const { data: pendingData } = await supabase.from('trips').select('*').eq('status', 'PENDING').order('created_at', { ascending: false });
+      const { data: pendingData } = await requireSupabase().from('trips').select('*').eq('status', 'PENDING').order('created_at', { ascending: false });
       if (pendingData) {
         const now = new Date().getTime();
         const cycleDurationSec = 20;
@@ -923,7 +929,7 @@ export default function HybridDriverPage() {
     todayStart.setHours(0, 0, 0, 0);
     const todayISOString = todayStart.toISOString();
 
-    const { data: completedData } = await supabase
+    const { data: completedData } = await requireSupabase()
       .from('trips')
       .select('fare_amount, created_at')
       .eq('status', 'COMPLETED')
@@ -943,7 +949,7 @@ export default function HybridDriverPage() {
       localStorage.setItem('xamacar_driver_online', String(nextState));
     }
     if (user?.id && user.type === 'driver') {
-      await supabase.from('drivers').update({ is_online: nextState }).eq('id', user.id);
+      await requireSupabase().from('drivers').update({ is_online: nextState }).eq('id', user.id);
     }
   }
 
@@ -958,7 +964,7 @@ export default function HybridDriverPage() {
     const vehicleModel = user?.vehicleModel || 'Carro Cadastrado';
     const vehiclePlate = user?.vehiclePlate || 'ABC-1234';
 
-    const { data: updatedTrip } = await supabase
+    const { data: updatedTrip } = await requireSupabase()
       .from('trips')
       .update({
         status: 'ACCEPTED',
@@ -1174,7 +1180,7 @@ export default function HybridDriverPage() {
           ? Number(((fareVal * Number(feeConfig.percentFee ?? 10)) / 100).toFixed(2))
           : Number(Number(feeConfig.fixedFee ?? 2).toFixed(2));
 
-        const { data: allDrivers } = await supabase.from('drivers').select('id, name, full_name, phone, email, balance');
+        const { data: allDrivers } = await requireSupabase().from('drivers').select('id, name, full_name, phone, email, balance');
         const matched = Array.isArray(allDrivers) ? allDrivers.find((d: any) => {
           if (user?.id && String(d.id) === String(user.id)) return true;
           const p = String(d.phone || '').replace(/\D/g, '');
@@ -1187,7 +1193,7 @@ export default function HybridDriverPage() {
 
         if (matched) {
           const updatedBal = Number((Number(matched.balance ?? 0) - feeToDeduct).toFixed(2));
-          await supabase.from('drivers').update({ balance: updatedBal }).eq('id', matched.id);
+          await requireSupabase().from('drivers').update({ balance: updatedBal }).eq('id', matched.id);
           setUser((prev: any) => prev ? { ...prev, balance: updatedBal } : prev);
         }
       }
@@ -1196,7 +1202,7 @@ export default function HybridDriverPage() {
 
   async function handleSavePassengerRating() {
     if (!activeTrip) return;
-    await supabase.from('trips').update({ passenger_rating: passengerRating }).eq('id', activeTrip.id);
+    await requireSupabase().from('trips').update({ passenger_rating: passengerRating }).eq('id', activeTrip.id);
     setActiveTrip(null);
     localStorage.removeItem('xamacar_active_trip');
     setTimerSeconds(180);
@@ -1242,7 +1248,7 @@ export default function HybridDriverPage() {
     const isAdminIntent = adminIdentifiers.some(id => cleanInput.toLowerCase() === id.toLowerCase() || digitsOnly === id);
 
     if (isAdminIntent) {
-      const { data: adminData } = await supabase
+      const { data: adminData } = await requireSupabase()
         .from('admin_users')
         .select('*')
         .eq('cpf', '08808206670')
@@ -1264,7 +1270,7 @@ export default function HybridDriverPage() {
       }
     }
 
-    const { data: driverData } = await supabase
+    const { data: driverData } = await requireSupabase()
       .from('drivers')
       .select('*')
       .or(`phone.eq.${cleanInput},email.eq.${cleanInput},phone.eq.${digitsOnly}`)
@@ -1323,7 +1329,7 @@ export default function HybridDriverPage() {
         balance: 0
       };
 
-      const { error } = await supabase.from('drivers').insert([payload]);
+      const { error } = await requireSupabase().from('drivers').insert([payload]);
 
       if (!error) {
         setRegisterSuccessMessage(true);
@@ -1478,7 +1484,7 @@ export default function HybridDriverPage() {
           <div className="space-y-4">
             <button onClick={() => setAdminSubView('crm')} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold py-4 rounded-2xl shadow-lg transition-all cursor-pointer text-base">📊 Central CRM Profissional</button>
             <button onClick={async () => {
-              const { data: diegoDrv } = await supabase
+              const { data: diegoDrv } = await requireSupabase()
                 .from('drivers')
                 .select('*')
                 .or('id.eq.1c789eee-7aa8-4929-b728-5c33bfb71d03,email.eq.dieghenr@hotmail.com')
@@ -1907,7 +1913,7 @@ export default function HybridDriverPage() {
                     localStorage.setItem('xamacar_credit_fee_config', JSON.stringify(feeConfig));
                   }
                   try {
-                    await supabase
+                    await requireSupabase()
                       .from('settings')
                       .update({
                         fee_mode: feeConfig.activeMode,

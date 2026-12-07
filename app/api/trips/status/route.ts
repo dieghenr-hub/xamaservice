@@ -27,6 +27,7 @@ async function sendTelegramMessage(chatId: string | number, text: string, replyM
 }
 
 export async function POST(request: Request) {
+  if (!supabase) return NextResponse.json({ error: 'Supabase nao configurado' }, { status: 500 });
   try {
     const body = await request.json();
     const { tripId, action, driverName, driverPhone, driverEmail, vehicleModel, vehiclePlate, finalFare, driverId, feeConfig } = body;

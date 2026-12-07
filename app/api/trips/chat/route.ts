@@ -8,6 +8,7 @@ const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabase
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 
 export async function POST(req: Request) {
+  if (!supabase) return NextResponse.json({ error: 'Supabase nao configurado' }, { status: 500 });
   try {
     const body = await req.json();
     const tripId = String(body?.tripId || '').trim();
