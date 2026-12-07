@@ -121,6 +121,7 @@ export default function HybridDriverPage() {
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
+  const [regSpecialty, setRegSpecialty] = useState('Elétrica');
   const [regVehicleModel, setRegVehicleModel] = useState('');
   const [regVehicleYear, setRegVehicleYear] = useState('');
   const [regVehiclePlate, setRegVehiclePlate] = useState('');
@@ -307,7 +308,8 @@ export default function HybridDriverPage() {
             vehiclePlate: nextVehiclePlate,
             balance: resolvedBal
           };
-        });
+        });
+
         const minReq = Number(feeConfig?.minBalance ?? 1.5);
         if (resolvedBal < minReq && isOnline) {
           setIsOnline(false);
@@ -942,16 +944,7 @@ export default function HybridDriverPage() {
     }
   }
 
-  async function toggleOnlineStatus() {
-    const nextState = !isOnline;
-    setIsOnline(nextState);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('xamacar_driver_online', String(nextState));
-    }
-    if (user?.id && user.type === 'driver') {
-      await requireSupabase().from('drivers').update({ is_online: nextState }).eq('id', user.id);
-    }
-  }
+  async function toggleOnlineStatus() { return; }
 
   async function handleAcceptTrip(tripId: string) {
     const minRequiredBalance = Number(feeConfig?.minBalance ?? 1.5);
@@ -1320,11 +1313,10 @@ export default function HybridDriverPage() {
         name: regName.trim(),
         email: cleanEmail,
         phone: cleanPhone,
-        vehicle_model: `${regVehicleModel.trim()} (${regVehicleYear.trim()})`,
-        vehicle_plate: regVehiclePlate.trim().toUpperCase(),
+        specialty: regSpecialty.trim(),
+        vehicle_model: regSpecialty.trim(),
         password: regPassword,
         is_approved: false,
-        is_online: false,
         status: 'pending',
         balance: 0
       };
@@ -1433,20 +1425,6 @@ export default function HybridDriverPage() {
                   <div>
                     <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Celular (WhatsApp)</label>
                     <input type="text" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} required placeholder="34991590329" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Veículo / Cor</label>
-                      <input type="text" value={regVehicleModel} onChange={(e) => setRegVehicleModel(e.target.value)} required placeholder="Onix Prata" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Ano</label>
-                      <input type="text" value={regVehicleYear} onChange={(e) => setRegVehicleYear(e.target.value)} required placeholder="2022" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Placa</label>
-                    <input type="text" value={regVehiclePlate} onChange={(e) => setRegVehiclePlate(e.target.value)} required placeholder="ABC-1234" className="w-full px-3 py-2.5 border rounded-xl text-xs font-medium uppercase outline-none focus:ring-2 focus:ring-blue-500" />
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-gray-600 uppercase mb-0.5">Senha de Acesso</label>
@@ -1762,9 +1740,9 @@ export default function HybridDriverPage() {
                             <p className="text-[11px] text-gray-500">{d.phone} • {d.email}</p>
                             <p className="text-[10px] text-indigo-600 font-bold mt-0.5">{drvCompleted.length} corridas • {hideFinancials ? 'R$ ••••' : `R$ ${drvRevenue.toFixed(2)}`}</p>
                           </td>
-                          <td className="p-3 text-gray-600">{d.vehicle_model || 'Carro'} • <span className="uppercase">{d.vehicle_plate || 'ABC-1234'}</span></td>
+                          <td className="p-3 text-gray-600">{d.specialty || d.vehicle_model || 'Serviços Gerais'} • {d.phone || 'Sem cel.'} • {d.email || 'Sem e-mail'} • Saldo: R$ {Number(d.balance || 0).toFixed(2)}</td>
                           <td className="p-3 space-x-1">
-                            <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${d.is_online ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>{d.is_online ? 'ONLINE' : 'OFFLINE'}</span>
+                            <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${d.is_online ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>{'CADASTRADO'}</span>
                             <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${d.is_approved ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800'}`}>{d.is_approved ? 'APROVADO' : 'PENDENTE'}</span>
                             {d.is_blocked && <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-red-100 text-red-800">BLOQUEADO</span>}
                           </td>
@@ -1840,8 +1818,7 @@ export default function HybridDriverPage() {
                     <input type="number" step="0.01" value={calcConfig.gasPrice} onChange={(e) => setCalcConfig({...calcConfig, gasPrice: Number(e.target.value)})} className="w-full px-4 py-3 border rounded-xl font-bold" />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-gray-600 uppercase mb-1">Consumo Médio do Veículo (km/l)</label>
-                    <input type="number" step="0.1" value={calcConfig.fuelConsumption} onChange={(e) => setCalcConfig({...calcConfig, fuelConsumption: Number(e.target.value)})} className="w-full px-4 py-3 border rounded-xl font-bold" />
+                      <input type="number" step="0.1" value={calcConfig.fuelConsumption} onChange={(e) => setCalcConfig({...calcConfig, fuelConsumption: Number(e.target.value)})} className="w-full px-4 py-3 border rounded-xl font-bold" />
                   </div>
                 </div>
 
@@ -1982,10 +1959,7 @@ export default function HybridDriverPage() {
                 Menu ADM
               </button>
             )}
-            <button onClick={toggleOnlineStatus} className={`px-3 py-2 rounded-full text-xs font-black uppercase tracking-wider transition-all flex items-center space-x-1.5 shadow cursor-pointer ${isOnline ? 'bg-emerald-500 text-white' : 'bg-red-600 text-white'}`}>
-              <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-white animate-pulse' : 'bg-gray-300'}`}></span>
-              <span>{isOnline ? 'ONLINE' : 'OFFLINE'}</span>
-            </button>
+            
             <button onClick={handleLogout} className="text-gray-400 hover:text-white text-xs font-semibold p-1 cursor-pointer">Sair</button>
           </div>
         </div>
